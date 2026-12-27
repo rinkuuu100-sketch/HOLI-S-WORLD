@@ -1,13 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
-  ClipboardCopy,
   Eye,
   EyeOff,
+  Keyboard,
   KeyRound,
   Mic,
   MicOff,
-  Monitor,
   PhoneOff,
   Send,
   Sparkles,
@@ -16,7 +15,6 @@ import {
   Zap,
 } from "lucide-react";
 import { api, liveWsUrl } from "../lib/api";
-import { Badge } from "../components/Badge";
 import type { Lang } from "../lib/i18n";
 
 interface ChatLine {
@@ -30,10 +28,11 @@ interface ChatLine {
 
 interface Props {
   lang: Lang;
+  compact?: boolean;
+  onOpenSettings?: () => void;
   onConfigChanged?: () => void;
 }
 
-// Convert Float32 microphone samples (any rate) -> 16 kHz Int16 PCM base64
 function downsampleToPcm16kB64(input: Float32Array, inputSampleRate: number): string {
   const targetRate = 16000;
   let samples: Float32Array;
@@ -44,8 +43,7 @@ function downsampleToPcm16kB64(input: Float32Array, inputSampleRate: number): st
     const outLen = Math.max(1, Math.round(input.length / ratio));
     samples = new Float32Array(outLen);
     for (let i = 0; i < outLen; i++) {
-      const idx = Math.min(input.length - 1, Math.floor(i * ratio));
-      samples[i] = input[idx];
+      samples[i] = input[Math.min(input.length - 1, Math.floor(i * ratio))];
     }
   }
   const pcm = new Int16Array(samples.length);
@@ -55,60 +53,45 @@ function downsampleToPcm16kB64(input: Float32Array, inputSampleRate: number): st
   }
   const bytes = new Uint8Array(pcm.buffer);
   let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
+  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
   return btoa(binary);
 }
 
-// Decode base64 Int16 24 kHz PCM chunk -> Float32Array<ArrayBuffer>
 function pcm24kB64ToFloat32(b64: string): Float32Array<ArrayBuffer> {
   const binary = atob(b64);
   const len = binary.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
   const view = new DataView(bytes.buffer);
-  const sampleCount = Math.floor(len / 2);
-  const out = new Float32Array(new ArrayBuffer(sampleCount * 4));
-  for (let i = 0; i < sampleCount; i++) {
-    out[i] = view.getInt16(i * 2, true) / 32768;
-  }
+  const count = Math.floor(len / 2);
+  const out = new Float32Array(new ArrayBuffer(count * 4));
+  for (let i = 0; i < count; i++) out[i] = view.getInt16(i * 2, true) / 32768;
   return out;
 }
 
-const QUICK_ACTIONS = [
-  { labelHi: "नया टैब", labelEn: "New Tab", tool: "new_tab", args: {} },
-  { labelHi: "टैब बंद", labelEn: "Close Tab", tool: "close_tab", args: {} },
-  { labelHi: "लिंक कॉपी", labelEn: "Copy Link", tool: "copy_current_url", args: {} },
-  { labelHi: "कॉपी (Ctrl+C)", labelEn: "Copy", tool: "copy_selection", args: {} },
-  { labelHi: "पेस्ट (Ctrl+V)", labelEn: "Paste", tool: "paste_text", args: {} },
-  { labelHi: "नोटपैड खोलो", labelEn: "Notepad", tool: "open_app", args: { app_name: "notepad" } },
-  { labelHi: "खुली विंडो", labelEn: "Windows", tool: "list_windows", args: {} },
-  { labelHi: "डेस्कटॉप", labelEn: "Desktop", tool: "window_control", args: { action: "show_desktop" } },
-  { labelHi: "नीचे स्क्रॉल", labelEn: "Scroll Down", tool: "scroll_screen", args: { direction: "down", amount: 5 } },
-];
+function computeRms(samples: Float32Array, gain = 4.5): number {
+  let sum = 0;
+  const step = Math.max(1, Math.floor(samples.length / 256));
+  let count = 0;
+  for (let i = 0; i < samples.length; i += step) {
+    sum += samples[i] * samples[i];
+    count++;
+  }
+  return count > 0 ? Math.min(1, Math.sqrt(sum / count) * gain) : 0;
+}
 
-export function LiveView({ lang, onConfigChanged }: Props) {
+export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged }: Props) {
   const [liveReady, setLiveReady] = useState(false);
-  const [models, setModels] = useState<string[]>(["gemini-live-1", "gemini-live-duplex-1"]);
   const [liveModel, setLiveModel] = useState("gemini-live-1");
-  const [voiceOptions, setVoiceOptions] = useState<Array<{ name: string; style: string }>>([
-    { name: "Fola", style: "Default — Natural & Balanced" },
-    { name: "Sulafat", style: "Warm" },
-    { name: "Aoede", style: "Breezy" },
-    { name: "Puck", style: "Upbeat" },
-  ]);
   const [voice, setVoice] = useState("Fola");
   const [language, setLanguage] = useState(lang === "hi" ? "hi-IN" : "en-IN");
   const [backend, setBackend] = useState<"local_windows" | "dry_run_sandbox">("local_windows");
   const [shareScreen, setShareScreen] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [showKeyboard, setShowKeyboard] = useState(false);
   const [mode, setMode] = useState<"idle" | "gemini_live" | "quick_voice">("idle");
   const [orbState, setOrbState] = useState<"idle" | "listening" | "speaking" | "acting" | "connecting">("idle");
   const [audioLevel, setAudioLevel] = useState(0);
-  const [toolCount, setToolCount] = useState(20);
-  const [apiKeyDraft, setApiKeyDraft] = useState("");
-  const [savingKey, setSavingKey] = useState(false);
   const [textInput, setTextInput] = useState("");
   const [lines, setLines] = useState<ChatLine[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
@@ -123,21 +106,23 @@ export function LiveView({ lang, onConfigChanged }: Props) {
   const recognitionRef = useRef<any>(null);
   const mutedRef = useRef(false);
   const modeRef = useRef<"idle" | "gemini_live" | "quick_voice">("idle");
+  const liveReadyRef = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   mutedRef.current = muted;
   modeRef.current = mode;
+  liveReadyRef.current = liveReady;
 
-  const pushLine = (role: ChatLine["role"], text: string, extra?: { tool?: string; ok?: boolean; id?: string }) => {
+  const pushLine = (role: ChatLine["role"], text: string, extra?: { tool?: string; ok?: boolean }) => {
     setLines((prev) => [
-      ...prev.slice(-80),
+      ...prev.slice(-40),
       {
-        id: extra?.id || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         role,
         text,
         tool: extra?.tool,
         ok: extra?.ok,
-        ts: new Date().toLocaleTimeString(),
+        ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       },
     ]);
   };
@@ -155,29 +140,42 @@ export function LiveView({ lang, onConfigChanged }: Props) {
         }
       }
       return [
-        ...prev.slice(-80),
+        ...prev.slice(-40),
         {
           id: key || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           role,
           text: delta,
-          ts: new Date().toLocaleTimeString(),
+          ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         },
       ];
     });
   };
 
-  useEffect(() => {
+  const loadLiveCfg = () => {
     api
       .liveConfig()
       .then((cfg) => {
         setLiveReady(cfg.gemini_live_ready);
-        if (cfg.models?.length) setModels(cfg.models);
-        if (cfg.voice_options?.length) setVoiceOptions(cfg.voice_options);
-        if (cfg.tool_count) setToolCount(cfg.tool_count);
-        setVoice(cfg.default_voice || "Fola");
+        if (cfg.model) setLiveModel(cfg.model);
+        if (cfg.default_voice) setVoice(cfg.default_voice);
+        if (cfg.default_language) setLanguage(cfg.default_language);
+        if (cfg.default_backend) setBackend(cfg.default_backend);
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadLiveCfg();
+    const unsub = (window as any).holiDesktop?.onToggleVoice?.(() => {
+      if (modeRef.current === "idle") {
+        if (liveReadyRef.current) startGeminiLive();
+        else startQuickVoice();
+      } else {
+        stopAll();
+      }
+    });
     return () => {
+      unsub?.();
       stopAll();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,20 +192,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       } catch {}
     }
     activeSourcesRef.current = [];
-    if (playCtxRef.current) {
-      nextPlayTimeRef.current = playCtxRef.current.currentTime;
-    }
-  };
-
-  const computeRms = (samples: Float32Array, gain = 4.2): number => {
-    let sum = 0;
-    const step = Math.max(1, Math.floor(samples.length / 256));
-    let count = 0;
-    for (let i = 0; i < samples.length; i += step) {
-      sum += samples[i] * samples[i];
-      count++;
-    }
-    return count > 0 ? Math.min(1, Math.sqrt(sum / count) * gain) : 0;
+    if (playCtxRef.current) nextPlayTimeRef.current = playCtxRef.current.currentTime;
   };
 
   const enqueuePcm24k = (b64: string) => {
@@ -218,7 +203,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     const ctx = playCtxRef.current;
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     const floatData = pcm24kB64ToFloat32(b64);
-    setAudioLevel(computeRms(floatData, 4.5));
+    setAudioLevel(computeRms(floatData, 4.8));
     const buffer = ctx.createBuffer(1, floatData.length, 24000);
     buffer.copyToChannel(floatData, 0);
     const src = ctx.createBufferSource();
@@ -240,12 +225,12 @@ export function LiveView({ lang, onConfigChanged }: Props) {
   const speakBrowser = (text: string) => {
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = language;
-      utter.rate = 1.04;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = language;
+      u.rate = 1.05;
       setOrbState("speaking");
-      utter.onend = () => setOrbState(modeRef.current !== "idle" ? "listening" : "idle");
-      window.speechSynthesis.speak(utter);
+      u.onend = () => setOrbState(modeRef.current !== "idle" ? "listening" : "idle");
+      window.speechSynthesis.speak(u);
     } catch {
       setOrbState(modeRef.current !== "idle" ? "listening" : "idle");
     }
@@ -295,12 +280,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     setOrbState("connecting");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
       micStreamRef.current = stream;
 
@@ -313,12 +293,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
           if (msg.type === "ready") {
             setMode("gemini_live");
             setOrbState("listening");
-            pushLine(
-              "holi",
-              lang === "hi"
-                ? `नमस्ते! मैं होली हूँ (${voice}) — बोलिए, मैं सुन रही हूँ और आपका PC कंट्रोल करने के लिए तैयार हूँ।`
-                : `Hi! I'm Holi Live (${voice}) — speak naturally, I'm listening and ready to control your PC.`
-            );
+            pushLine("holi", lang === "hi" ? `नमस्ते! मैं सुन रही हूँ — बोलिए।` : `Hi! I'm listening — go ahead.`);
           } else if (msg.type === "audio") {
             setOrbState("speaking");
             enqueuePcm24k(msg.data);
@@ -332,20 +307,15 @@ export function LiveView({ lang, onConfigChanged }: Props) {
             setOrbState("connecting");
           } else if (msg.type === "tool_start") {
             setOrbState("acting");
-            pushLine("action", `Running ${msg.name}(${JSON.stringify(msg.args ?? {})})`, { tool: msg.name });
           } else if (msg.type === "tool_result") {
-            const ok = Boolean(msg.result?.ok);
-            const summary = msg.result?.message || msg.result?.error || "done";
-            pushLine("action", `${msg.name}: ${summary}`, { tool: msg.name, ok });
+            pushLine("action", `${msg.name}: ${msg.result?.message || msg.result?.error || "done"}`, {
+              tool: msg.name,
+              ok: Boolean(msg.result?.ok),
+            });
             setOrbState("listening");
           } else if (msg.type === "error") {
-            setErrorMsg(msg.message || "Gemini Live connection error");
-            if (
-              msg.code === "missing_api_key" ||
-              msg.code === "create_failed" ||
-              msg.code === "ws_connect_failed" ||
-              msg.code === "reconnect_exhausted"
-            ) {
+            setErrorMsg(msg.message || "Live voice error");
+            if (["missing_api_key", "create_failed", "ws_connect_failed", "reconnect_exhausted"].includes(msg.code)) {
               stopAll();
             }
           }
@@ -353,7 +323,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       };
 
       ws.onerror = () => {
-        setErrorMsg("Live WebSocket connection failed. Check your Gemini API key & internet.");
+        setErrorMsg("Connection failed. Settings में जाकर 'Test API & Load Models' से API Key जाँचें।");
         stopAll();
       };
 
@@ -365,8 +335,8 @@ export function LiveView({ lang, onConfigChanged }: Props) {
         }
       };
 
-      // Start streaming 16 kHz PCM from microphone
       const audioCtx = new AudioContext();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
       micCtxRef.current = audioCtx;
       const source = audioCtx.createMediaStreamSource(stream);
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -376,15 +346,14 @@ export function LiveView({ lang, onConfigChanged }: Props) {
         if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
         const input = e.inputBuffer.getChannelData(0);
         if (activeSourcesRef.current.length === 0) {
-          setAudioLevel(computeRms(input, 5.2));
+          setAudioLevel(computeRms(input, 5.5));
         }
-        const b64 = downsampleToPcm16kB64(input, audioCtx.sampleRate);
-        ws.send(JSON.stringify({ type: "audio", data: b64 }));
+        ws.send(JSON.stringify({ type: "audio", data: downsampleToPcm16kB64(input, audioCtx.sampleRate) }));
       };
       source.connect(processor);
       processor.connect(audioCtx.destination);
     } catch (err: any) {
-      setErrorMsg(String(err?.message || err));
+      setErrorMsg(`Mic/Live error: ${err?.message || err}. Windows Settings → Privacy → Microphone चेक करें।`);
       stopAll();
     }
   };
@@ -395,8 +364,8 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     if (!SR) {
       setErrorMsg(
         lang === "hi"
-          ? "ब्राउज़र SpeechRecognition उपलब्ध नहीं है — नीचे टेक्स्ट बॉक्स में कमांड लिखें या Gemini API Key जोड़कर असली Gemini Live शुरू करें।"
-          : "SpeechRecognition unavailable here — type commands below or add a Gemini API key for full Gemini Live voice."
+          ? "लाइव वॉइस के लिए ऊपर Settings आइकन दबाकर Gemini API Key सेव करें — फिर सीधा बोलकर पूरा PC कंट्रोल होगा।"
+          : "Add a Gemini API Key in Settings for native hardware-grade Live Voice PC control."
       );
       return;
     }
@@ -407,11 +376,10 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     recognitionRef.current = rec;
     setMode("quick_voice");
     setOrbState("listening");
-    pushLine("holi", lang === "hi" ? "Quick Voice चालू है! बोलिए: नया टैब खोलो, टैब बंद करो, लिंक कॉपी करो, पेस्ट करो, नोटपैड खोलो..." : "Quick Voice ready! Try: new tab, close tab, copy link, paste, open notepad...");
+    pushLine("holi", lang === "hi" ? "Quick Voice चालू — बोलिए!" : "Quick Voice ready — speak!");
 
     rec.onresult = async (ev: any) => {
-      const idx = ev.results.length - 1;
-      const spoken = String(ev.results[idx][0].transcript || "").trim();
+      const spoken = String(ev.results[ev.results.length - 1][0].transcript || "").trim();
       if (!spoken) return;
       pushLine("user", spoken);
       setOrbState("acting");
@@ -428,8 +396,8 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       }
     };
     rec.onerror = (ev: any) => {
-      if (ev.error !== "no-speech") {
-        setErrorMsg(`Voice error: ${ev.error}. Add a Gemini API Key for direct hardware-grade Gemini Live.`);
+      if (ev.error === "network" || ev.error === "not-allowed") {
+        setErrorMsg("Quick Voice में mic/network समस्या है — Settings में Gemini API Key जोड़कर असली Gemini Live चलाएँ।");
       }
     };
     rec.onend = () => {
@@ -442,75 +410,30 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     rec.start();
   };
 
-  const handleStart = () => {
-    if (liveReady) {
-      startGeminiLive();
-    } else {
-      startQuickVoice();
-    }
+  const handleToggleTalk = () => {
+    if (mode !== "idle") stopAll();
+    else if (liveReady) startGeminiLive();
+    else startQuickVoice();
   };
 
-  const handleSaveKey = async () => {
-    if (!apiKeyDraft.trim()) return;
-    setSavingKey(true);
-    setErrorMsg("");
-    try {
-      await api.updateSettings({
-        providers: {
-          cloud_provider: "gemini",
-          cloud_model: "gemini-2.5-flash",
-          cloud_api_key: apiKeyDraft.trim(),
-        },
-      });
-      setApiKeyDraft("");
-      setLiveReady(true);
-      onConfigChanged?.();
-      pushLine("holi", lang === "hi" ? "Gemini API Key सेव हो गई! अब 'बात शुरू करें' दबाकर असली Gemini Live वॉइस इस्तेमाल करें।" : "Gemini API key saved! Press Start Live Talk to connect to Gemini Live 1.");
-    } catch (err: any) {
-      setErrorMsg(String(err?.message || err));
-    } finally {
-      setSavingKey(false);
-    }
-  };
-
-  const sendTextCommand = async () => {
+  const sendText = async () => {
     const txt = textInput.trim();
     if (!txt) return;
     setTextInput("");
     pushLine("user", txt);
-
     if (mode === "gemini_live" && wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "text", text: txt, mode: "immediate" }));
       return;
     }
-
-    setOrbState("acting");
-    try {
-      const res = await api.liveCommand({ text: txt, backend });
-      if (res.matched && res.tool) {
-        pushLine("action", `${res.tool}: ${res.result?.message || "done"}`, { tool: res.tool, ok: Boolean(res.result?.ok) });
-      }
-      pushLine("holi", res.reply);
-      speakBrowser(res.reply);
-    } catch (err: any) {
-      setErrorMsg(String(err?.message || err));
-      setOrbState("idle");
+    const res = await api.liveCommand({ text: txt, backend });
+    if (res.matched && res.tool) {
+      pushLine("action", `${res.tool}: ${res.result?.message || "done"}`, { tool: res.tool, ok: Boolean(res.result?.ok) });
     }
+    pushLine("holi", res.reply);
+    speakBrowser(res.reply);
   };
 
-  const runQuickTool = async (tool: string, args: Record<string, any>) => {
-    setOrbState("acting");
-    try {
-      const res = await api.liveTool({ name: tool, args, backend });
-      pushLine("action", `${tool}: ${res?.message || res?.error || "done"}`, { tool, ok: Boolean(res?.ok) });
-      setOrbState(mode !== "idle" ? "listening" : "idle");
-    } catch (err: any) {
-      setErrorMsg(String(err?.message || err));
-      setOrbState("idle");
-    }
-  };
-
-  const toggleScreenShare = () => {
+  const toggleScreen = () => {
     const next = !shareScreen;
     setShareScreen(next);
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -518,318 +441,209 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     }
   };
 
-  const orbClasses =
+  const orbColor =
     orbState === "speaking"
-      ? "scale-110 shadow-[0_0_90px_rgba(236,72,153,0.7)] from-pink-500 via-orange-400 to-cyan-400"
+      ? "from-pink-500 via-orange-400 to-cyan-400 shadow-[0_0_80px_rgba(236,72,153,0.65)]"
       : orbState === "listening"
-      ? "scale-105 shadow-[0_0_70px_rgba(6,182,212,0.6)] from-cyan-400 via-violet-500 to-pink-500 animate-pulse"
+      ? "from-cyan-400 via-violet-500 to-pink-500 shadow-[0_0_65px_rgba(6,182,212,0.55)]"
       : orbState === "acting"
-      ? "scale-105 shadow-[0_0_75px_rgba(255,122,24,0.7)] from-orange-500 via-amber-400 to-emerald-400"
-      : orbState === "connecting"
-      ? "scale-100 opacity-85 animate-pulse from-violet-500 via-pink-500 to-cyan-500"
-      : "scale-100 shadow-[0_0_40px_rgba(139,92,246,0.3)] from-orange-500 via-pink-500 to-cyan-500";
+      ? "from-orange-500 via-amber-400 to-emerald-400 shadow-[0_0_70px_rgba(255,122,24,0.65)]"
+      : "from-orange-500 via-pink-500 to-cyan-500 shadow-[0_0_40px_rgba(139,92,246,0.3)]";
+
+  const statusText =
+    orbState === "connecting"
+      ? lang === "hi"
+        ? "कनेक्ट हो रही हूँ..."
+        : "Connecting..."
+      : orbState === "speaking"
+      ? lang === "hi"
+        ? "बोल रही हूँ"
+        : "Speaking"
+      : orbState === "acting"
+      ? lang === "hi"
+        ? "PC कंट्रोल..."
+        : "Controlling PC"
+      : orbState === "listening"
+      ? muted
+        ? lang === "hi"
+          ? "म्यूट है"
+          : "Muted"
+        : lang === "hi"
+        ? "सुन रही हूँ"
+        : "Listening"
+      : lang === "hi"
+      ? "बोलने के लिए दबाएँ"
+      : "Tap to Talk";
 
   return (
-    <div className="space-y-5">
-      {/* Inline Gemini API Key Banner (if not set) */}
+    <div className={`flex h-full flex-col justify-between gap-3 ${compact ? "" : "mx-auto max-w-2xl"}`}>
+      {/* Compact API key prompt if missing */}
       {!liveReady && (
-        <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-500/35 bg-cyan-500/5 p-4">
-          <div className="min-w-[260px] flex-1">
-            <div className="flex items-center gap-2 text-sm font-semibold text-cyan-200">
-              <KeyRound className="h-4 w-4" />
+        <button
+          onClick={() => {
+            onConfigChanged?.();
+            onOpenSettings?.();
+          }}
+          className="flex w-full items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-left text-xs text-amber-100 transition hover:bg-amber-500/15"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <KeyRound className="h-4 w-4 text-amber-300" />
+            {lang === "hi" ? "लाइव वॉइस के लिए Gemini API Key सेट करें →" : "Add Gemini API Key for Live Voice →"}
+          </span>
+        </button>
+      )}
+
+      {/* Center Voice Orb + Mic Level Meter */}
+      <div className="flex flex-col items-center justify-center pt-2">
+        <button
+          onClick={handleToggleTalk}
+          style={{
+            transform: mode !== "idle" ? `scale(${(1 + audioLevel * 0.22).toFixed(3)})` : undefined,
+          }}
+          className={`flex h-40 w-40 items-center justify-center rounded-full bg-gradient-to-tr transition-all duration-100 ${orbColor}`}
+        >
+          <div className="flex h-32 w-32 flex-col items-center justify-center rounded-full bg-[#0B0E17]/80 backdrop-blur-md">
+            {orbState === "speaking" ? (
+              <Volume2 className="h-10 w-10 text-pink-200" />
+            ) : orbState === "acting" ? (
+              <Zap className="h-10 w-10 text-orange-300" />
+            ) : orbState === "listening" ? (
+              <Mic className="h-10 w-10 text-cyan-200" />
+            ) : (
+              <Sparkles className="h-10 w-10 text-white" />
+            )}
+            <span className="mt-1.5 text-[11px] font-semibold text-slate-100">{statusText}</span>
+          </div>
+        </button>
+
+        {/* Live Mic / Voice Level Bar */}
+        <div className="mt-4 h-1.5 w-44 overflow-hidden rounded-full bg-slate-800/90">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-500 to-orange-400 transition-all duration-75"
+            style={{ width: `${mode !== "idle" ? Math.max(6, Math.round(audioLevel * 100)) : 0}%` }}
+          />
+        </div>
+
+        <p className="mt-2 text-[11px] text-slate-400">
+          {mode === "idle"
+            ? lang === "hi"
+              ? "Ctrl+Shift+Space कहीं से भी बोलने के लिए"
+              : "Press Ctrl+Shift+Space anywhere to talk"
+            : `${liveReady ? voice : "Quick Voice"} • ${backend === "local_windows" ? "Live PC" : "Sandbox"}`}
+        </p>
+      </div>
+
+      {/* Compact Live Transcript + PC Actions */}
+      <div className="glass-panel flex min-h-[150px] flex-1 flex-col rounded-2xl p-3">
+        <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+          {lines.length === 0 ? (
+            <div className="flex h-full items-center justify-center text-center text-[11px] text-slate-500">
               {lang === "hi"
-                ? "असली Gemini Live 1 (लाइव बातचीत + स्क्रीन देखकर PC कंट्रोल) के लिए Free Gemini API Key जोड़ें"
-                : "Add a Free Gemini API Key for Full Gemini Live 1 Voice + Screen Vision"}
+                ? "ऑर्ब दबाकर बोलें: \"नया टैब खोलो\", \"लिंक कॉपी करो\", \"पेस्ट करो\", \"यूट्यूब पर गाना चलाओ\""
+                : "Tap the orb & say: \"open a new tab\", \"copy link\", \"paste\", \"open notepad\""}
             </div>
-            <p className="mt-1 text-xs text-slate-400">
-              {lang === "hi"
-                ? "AI Studio से फ्री key लेकर यहाँ सेव करें। बिना key के भी Quick Voice और नीचे के बटन तुरंत काम करते हैं।"
-                : "Stored locally only in %APPDATA%\\Holi\\config.json. Quick Voice & action buttons work even without a key."}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="password"
-              value={apiKeyDraft}
-              onChange={(e) => setApiKeyDraft(e.target.value)}
-              placeholder="AIza... Gemini API Key"
-              className="w-60 rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
-            />
-            <button
-              onClick={handleSaveKey}
-              disabled={savingKey || !apiKeyDraft.trim()}
-              className="holi-gradient-bg rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
-            >
-              {savingKey ? "..." : "Save Key"}
-            </button>
-          </div>
+          ) : (
+            lines.slice(-12).map((line) => (
+              <div
+                key={line.id}
+                className={`rounded-xl px-2.5 py-1.5 text-[11px] leading-relaxed ${
+                  line.role === "user"
+                    ? "ml-6 bg-cyan-500/15 text-cyan-100"
+                    : line.role === "action"
+                    ? "flex items-center gap-1.5 bg-emerald-500/10 font-mono text-[10px] text-emerald-200"
+                    : "mr-6 bg-pink-500/12 text-slate-100"
+                }`}
+              >
+                {line.role === "action" &&
+                  (line.ok === false ? (
+                    <XCircle className="h-3 w-3 shrink-0 text-rose-400" />
+                  ) : (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                  ))}
+                <span>{line.text}</span>
+              </div>
+            ))
+          )}
+          <div ref={endRef} />
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+          {errorMsg}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        {/* Left: Gemini-Live Style Voice Orb + Controls */}
-        <div className="glass-panel flex flex-col items-center justify-between rounded-3xl p-6 xl:col-span-6">
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Badge tone={liveReady ? "emerald" : "amber"}>
-                {liveReady ? "Gemini Live 1 Ready" : "Quick Voice Mode"}
-              </Badge>
-              <Badge tone={backend === "local_windows" ? "saffron" : "cyan"}>
-                {backend === "local_windows" ? "Live PC Control" : "Safe Sandbox"}
-              </Badge>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <select
-                value={liveModel}
-                onChange={(e) => setLiveModel(e.target.value)}
-                disabled={mode !== "idle"}
-                className="rounded-lg border border-slate-700 bg-[#0F131F] px-2 py-1 text-slate-200"
-              >
-                {models.map((m) => (
-                  <option key={m} value={m}>
-                    {m === "gemini-live-1" ? "Live 1 (Hindi+70)" : "Duplex 1 (Beta)"}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={voice}
-                onChange={(e) => setVoice(e.target.value)}
-                disabled={mode !== "idle"}
-                className="rounded-lg border border-slate-700 bg-[#0F131F] px-2 py-1 text-slate-200"
-              >
-                {voiceOptions.map((v) => (
-                  <option key={v.name} value={v.name}>
-                    {v.name} — {v.style}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                disabled={mode !== "idle"}
-                className="rounded-lg border border-slate-700 bg-[#0F131F] px-2 py-1 text-slate-200"
-              >
-                <option value="hi-IN">हिन्दी / Hinglish</option>
-                <option value="en-IN">English (India)</option>
-                <option value="en-US">English (US)</option>
-              </select>
-              <select
-                value={backend}
-                onChange={(e) => {
-                  const b = e.target.value as "local_windows" | "dry_run_sandbox";
-                  setBackend(b);
-                  if (wsRef.current?.readyState === WebSocket.OPEN) {
-                    wsRef.current.send(JSON.stringify({ type: "set_backend", backend: b }));
-                  }
-                }}
-                className="rounded-lg border border-slate-700 bg-[#0F131F] px-2 py-1 text-slate-200"
-              >
-                <option value="local_windows">Live Windows PC</option>
-                <option value="dry_run_sandbox">Safe Sandbox</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Audio-Reactive Optical Voice Orb */}
-          <div className="my-8 flex flex-col items-center">
-            <button
-              onClick={mode === "idle" ? handleStart : stopAll}
-              style={{
-                transform: mode !== "idle" ? `scale(${(1 + audioLevel * 0.22).toFixed(3)})` : undefined,
-              }}
-              className={`relative flex h-44 w-44 items-center justify-center rounded-full bg-gradient-to-tr transition-all duration-100 ${orbClasses}`}
-            >
-              <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full bg-[#0C0F18]/75 backdrop-blur-md">
-                {orbState === "speaking" ? (
-                  <Volume2 className="h-12 w-12 text-pink-200" />
-                ) : orbState === "acting" ? (
-                  <Zap className="h-12 w-12 text-orange-300" />
-                ) : orbState === "listening" ? (
-                  <Mic className="h-12 w-12 text-cyan-200" />
-                ) : (
-                  <Sparkles className="h-12 w-12 text-white" />
-                )}
-                <span className="mt-2 text-xs font-bold uppercase tracking-widest text-slate-100">
-                  {orbState === "idle"
-                    ? lang === "hi"
-                      ? "शुरू करें"
-                      : "Start"
-                    : orbState === "connecting"
-                    ? "Connecting..."
-                    : orbState === "speaking"
-                    ? lang === "hi"
-                      ? "बोल रही हूँ"
-                      : "Speaking"
-                    : orbState === "acting"
-                    ? lang === "hi"
-                      ? "PC कंट्रोल..."
-                      : "Controlling PC"
-                    : lang === "hi"
-                    ? "सुन रही हूँ"
-                    : "Listening"}
-                </span>
-              </div>
-            </button>
-            <p className="mt-4 max-w-sm text-center text-xs text-slate-300">
-              {mode === "idle"
-                ? lang === "hi"
-                  ? "ऑर्ब दबाएँ और सीधे बात करें — 'नया टैब खोलो', 'लिंक कॉपी करो', 'पेस्ट करो', 'नोटपैड खोलो', 'यूट्यूब पर गाना चलाओ'"
-                  : "Tap the orb and talk naturally — 'open a new tab', 'copy link', 'paste', 'open notepad', 'search YouTube'"
-                : lang === "hi"
-                ? "बीच में कभी भी बोलकर रोक सकते हैं (Barge-in) • रोकने के लिए Alt+Shift+Q"
-                : "Speak anytime to interrupt (Barge-in) • Emergency stop: Alt+Shift+Q"}
-            </p>
-          </div>
-
-          {/* Primary Call Controls */}
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            {mode === "idle" ? (
-              <button
-                onClick={handleStart}
-                className="holi-gradient-bg inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-sm font-bold text-white shadow-xl shadow-pink-500/25 transition hover:opacity-95"
-              >
-                <Mic className="h-4 w-4" />
-                {liveReady
-                  ? lang === "hi"
-                    ? "Gemini Live बात शुरू करें"
-                    : "Start Gemini Live Talk"
-                  : lang === "hi"
-                  ? "Quick Voice शुरू करें"
-                  : "Start Quick Voice"}
-              </button>
-            ) : (
-              <>
-                <button
-                  onClick={() => setMuted((m) => !m)}
-                  className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold ${
-                    muted
-                      ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
-                      : "border-slate-700 bg-slate-800 text-slate-100"
-                  }`}
-                >
-                  {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                  {muted ? "Unmute" : "Mute"}
-                </button>
-                <button
-                  onClick={toggleScreenShare}
-                  className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold ${
-                    shareScreen
-                      ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
-                      : "border-slate-700 bg-slate-800 text-slate-300"
-                  }`}
-                >
-                  {shareScreen ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-                  {shareScreen ? "Screen Vision: ON" : "Screen Vision: OFF"}
-                </button>
-                <button
-                  onClick={stopAll}
-                  className="inline-flex items-center gap-2 rounded-2xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-rose-500"
-                >
-                  <PhoneOff className="h-4 w-4" />
-                  End Talk
-                </button>
-              </>
-            )}
-          </div>
-
-          {errorMsg && (
-            <div className="mt-4 w-full rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-              {errorMsg}
-            </div>
-          )}
-
-          {/* One-Click Quick PC Control Bar */}
-          <div className="mt-5 w-full border-t border-slate-800 pt-4">
-            <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              <Monitor className="h-3.5 w-3.5 text-pink-400" />
-              {lang === "hi" ? "तुरंत PC कंट्रोल बटन" : "Instant PC Actions"}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_ACTIONS.map((qa) => (
-                <button
-                  key={qa.tool + qa.labelEn}
-                  onClick={() => runQuickTool(qa.tool, qa.args)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700/80 bg-[#0F131F] px-3 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-pink-500/50 hover:text-white"
-                >
-                  {qa.tool === "copy_current_url" ? <ClipboardCopy className="h-3 w-3 text-cyan-300" /> : null}
-                  {lang === "hi" ? qa.labelHi : qa.labelEn}
-                </button>
-              ))}
-            </div>
-          </div>
+      {/* Optional Collapsed Text Input */}
+      {showKeyboard && (
+        <div className="flex gap-1.5">
+          <input
+            autoFocus
+            value={textInput}
+            onChange={(e) => setTextInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") sendText();
+            }}
+            placeholder={lang === "hi" ? "टाइप करके कमांड दें..." : "Type a command..."}
+            className="flex-1 rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-white focus:border-pink-500 focus:outline-none"
+          />
+          <button onClick={sendText} className="holi-gradient-bg rounded-xl px-3 text-white">
+            <Send className="h-3.5 w-3.5" />
+          </button>
         </div>
+      )}
 
-        {/* Right: Live Transcript + Real-Time PC Action Log */}
-        <div className="glass-panel flex h-[580px] flex-col rounded-3xl p-5 xl:col-span-6">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-white">
-              {lang === "hi" ? "लाइव बातचीत और PC एक्शन लॉग" : "Live Transcript & PC Action Log"}
-            </h3>
-            <span className="text-[11px] text-slate-500">{toolCount} PC Tools Connected</span>
-          </div>
-
-          <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
-            {lines.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center text-xs text-slate-500">
-                <Sparkles className="mb-2 h-6 w-6 text-pink-400/60" />
-                {lang === "hi"
-                  ? "यहाँ आपकी आवाज़, होली के लाइव जवाब और PC पर किए गए हर क्लिक/टैब/कॉपी-पेस्ट एक्शन दिखेंगे।"
-                  : "Your voice, Holi's live spoken answers, and every real PC click/tab/copy-paste action appear here."}
-              </div>
-            ) : (
-              lines.map((line) => (
-                <div
-                  key={line.id}
-                  className={`rounded-2xl border px-3.5 py-2.5 text-xs ${
-                    line.role === "user"
-                      ? "ml-8 border-cyan-500/30 bg-cyan-500/10 text-cyan-100"
-                      : line.role === "action"
-                      ? "border-emerald-500/30 bg-emerald-500/10 font-mono text-[11px] text-emerald-200"
-                      : "mr-8 border-pink-500/30 bg-pink-500/10 text-slate-100"
-                  }`}
-                >
-                  <div className="mb-0.5 flex items-center justify-between text-[10px] opacity-70">
-                    <span className="flex items-center gap-1 font-semibold uppercase">
-                      {line.role === "action" &&
-                        (line.ok === false ? (
-                          <XCircle className="h-3 w-3 text-rose-400" />
-                        ) : (
-                          <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                        ))}
-                      {line.role === "user" ? "You" : line.role === "action" ? `PC Action • ${line.tool}` : "Holi Live"}
-                    </span>
-                    <span>{line.ts}</span>
-                  </div>
-                  <div className="whitespace-pre-wrap">{line.text}</div>
-                </div>
-              ))
-            )}
-            <div ref={endRef} />
-          </div>
-
-          {/* Direct Text Input (works in both Gemini Live & Quick Voice) */}
-          <div className="mt-3 flex gap-2 border-t border-slate-800 pt-3">
-            <input
-              value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") sendTextCommand();
-              }}
-              placeholder={
-                lang === "hi"
-                  ? "लिखकर भी कमांड दें... जैसे: 'नया टैब खोलो', 'टाइप करो नमस्ते', 'यूट्यूब पर अरिजीत सिंह चलाओ'"
-                  : "Or type a live command... e.g. 'open new tab', 'copy link', 'type hello', 'search YouTube lo-fi'"
-              }
-              className="flex-1 rounded-xl border border-slate-700 bg-[#0B0E17] px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-pink-500 focus:outline-none"
-            />
+      {/* Clean Minimal Bottom Voice Controls */}
+      <div className="flex items-center justify-center gap-2 pb-1">
+        {mode === "idle" ? (
+          <button
+            onClick={handleToggleTalk}
+            className="holi-gradient-bg inline-flex flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-pink-500/20"
+          >
+            <Mic className="h-4 w-4" />
+            {lang === "hi" ? "बोलना शुरू करें" : "Start Talking"}
+          </button>
+        ) : (
+          <>
             <button
-              onClick={sendTextCommand}
-              className="holi-gradient-bg inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white"
+              onClick={() => setMuted((m) => !m)}
+              title="Mute / Unmute"
+              className={`rounded-xl border p-2.5 ${
+                muted ? "border-amber-500/50 bg-amber-500/15 text-amber-200" : "border-slate-700 bg-slate-800/80 text-slate-200"
+              }`}
             >
-              <Send className="h-3.5 w-3.5" />
+              {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </button>
-          </div>
-        </div>
+            <button
+              onClick={toggleScreen}
+              title="Toggle Screen Vision"
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2.5 text-[11px] font-medium ${
+                shareScreen ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200" : "border-slate-700 bg-slate-800/80 text-slate-300"
+              }`}
+            >
+              {shareScreen ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              {shareScreen ? "Screen ON" : "Screen"}
+            </button>
+            <button
+              onClick={stopAll}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500"
+            >
+              <PhoneOff className="h-4 w-4" />
+              {lang === "hi" ? "बंद करें" : "End"}
+            </button>
+          </>
+        )}
+        <button
+          onClick={() => setShowKeyboard((k) => !k)}
+          title="Type instead of speaking"
+          className={`rounded-xl border p-2.5 transition ${
+            showKeyboard
+              ? "border-pink-500/50 bg-pink-500/15 text-pink-200"
+              : "border-slate-700 bg-slate-800/70 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Keyboard className="h-4 w-4" />
+        </button>
       </div>
     </div>
   );

@@ -26,11 +26,16 @@ def default_data_dir() -> Path:
 class ProviderConfig(BaseModel):
     """LLM/VLM provider endpoints for Fast (local edge) & Slow (cloud) routing."""
 
-    # Cloud frontier VLM (Slow system / complex reasoning)
-    cloud_provider: Literal["gemini", "openai", "anthropic", "custom", "none"] = "none"
+    # Cloud frontier VLM / Live Voice (Google Gemini default)
+    cloud_provider: Literal["gemini", "openai", "anthropic", "custom", "none"] = "gemini"
     cloud_api_key: str = ""
-    cloud_model: str = "gemini-2.5-flash"
+    cloud_model: str = "gemini-live-1"
     cloud_base_url: str = ""
+
+    # Live voice preferences
+    live_model: Literal["gemini-live-1", "gemini-live-duplex-1"] = "gemini-live-1"
+    live_voice: str = "Fola"
+    live_language: str = "hi-IN"
 
     # Local edge GUI-VLA (Mano-P style fast local system)
     local_base_url: str = "http://127.0.0.1:11434/v1"
@@ -43,10 +48,10 @@ class HoliConfig(BaseModel):
     """Top-level Holi runtime configuration."""
 
     app_language: Literal["hi", "en"] = "hi"
-    default_backend: ExecutionBackend = ExecutionBackend.DRY_RUN_SANDBOX
+    default_backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
     default_router_policy: RouterPolicy = RouterPolicy.HYBRID
     require_approval_for_risk: Literal["medium", "high", "critical"] = "high"
-    kill_hotkey: str = "Ctrl+Shift+Esc"
+    kill_hotkey: str = "Alt+Shift+Q"
     max_steps_per_run: int = 16
     smooth_mouse_enabled: bool = True
     mouse_duration_ms: int = 240
@@ -76,7 +81,6 @@ class ConfigStore:
             except Exception:
                 pass
         cfg = HoliConfig()
-        # Hydrate API keys from env variables if present
         if os.environ.get("GEMINI_API_KEY"):
             cfg.providers.cloud_provider = "gemini"
             cfg.providers.cloud_api_key = os.environ["GEMINI_API_KEY"]
@@ -97,27 +101,56 @@ class ConfigStore:
         return self.config
 
     def public_dict(self) -> dict:
-        """Return config with masked secrets for UI display."""
+        """Return config with masked secrets plus explicit saved-key metadata for UI."""
         data = self.config.model_dump()
-        for key in ("cloud_api_key", "local_api_key"):
-            val = data["providers"].get(key, "")
-            if val and val != "ollama":
-                data["providers"][key] = f"***{val[-4:]}" if len(val) > 4 else "****"
+        raw_cloud_key = (self.config.providers.cloud_api_key or "").strip()
+        data["providers"]["has_cloud_key"] = bool(raw_cloud_key)
+        data["providers"]["cloud_key_preview"] = (
+            f"{raw_cloud_key[:4]}•••{raw_cloud_key[-4:]}"
+            if len(raw_cloud_key) > 8
+            else ("••••" if raw_cloud_key else "")
+        )
+        # Never send the raw secret back to UI
+        data["providers"]["cloud_api_key"] = ""
+        if data["providers"].get("local_api_key") and data["providers"]["local_api_key"] != "ollama":
+            lv = data["providers"]["local_api_key"]
+            data["providers"]["local_api_key"] = f"***{lv[-4:]}" if len(lv) > 4 else "****"
         if data.get("e2b_api_key"):
-            val = data["e2b_api_key"]
-            data["e2b_api_key"] = f"***{val[-4:]}" if len(val) > 4 else "****"
+            ev = data["e2b_api_key"]
+            data["e2b_api_key"] = f"***{ev[-4:]}" if len(ev) > 4 else "****"
+        data["config_path"] = str(self.path)
         return data
 
     def apply_patch(self, patch: dict) -> HoliConfig:
-        """Update config while preserving masked secrets."""
+        """Update config reliably while preserving saved keys unless explicitly replaced or cleared."""
         current = self.config.model_dump()
         for k, v in patch.items():
             if k == "providers" and isinstance(v, dict):
+                clear_cloud = bool(v.get("clear_cloud_key", False))
+                if clear_cloud:
+                    current["providers"]["cloud_api_key"] = ""
                 for pk, pv in v.items():
-                    if isinstance(pv, str) and pv.startswith("***"):
+                    if pk in {"clear_cloud_key", "has_cloud_key", "cloud_key_preview"}:
                         continue
-                    current["providers"][pk] = pv
-            elif k == "e2b_api_key" and isinstance(v, str) and v.startswith("***"):
+                    if pk == "cloud_api_key":
+                        if clear_cloud:
+                            continue
+                        val = str(pv or "").strip()
+                        # Ignore empty or masked values so accidental blank save never wipes a real key
+                        if not val or val.startswith("***") or "•••" in val:
+                            continue
+                        current["providers"]["cloud_api_key"] = val
+                        # Auto-detect Gemini key format so Live Voice works even if provider wasn't switched
+                        if val.startswith("AIza") and current["providers"].get("cloud_provider") in {"none", ""}:
+                            current["providers"]["cloud_provider"] = "gemini"
+                    elif pk == "local_api_key":
+                        val = str(pv or "").strip()
+                        if not val or val.startswith("***"):
+                            continue
+                        current["providers"]["local_api_key"] = val
+                    elif pk in current["providers"]:
+                        current["providers"][pk] = pv
+            elif k == "e2b_api_key" and isinstance(v, str) and (not v.strip() or v.startswith("***")):
                 continue
             elif k in current:
                 current[k] = v

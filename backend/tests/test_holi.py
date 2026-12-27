@@ -191,3 +191,46 @@ def test_gemini_live_payload_schema() -> None:
     dup = build_live_interaction_payload(voice="Fola", language="en-US", thinking_level="minimal", model="gemini-live-duplex-1")
     assert dup["model"] == "gemini-live-duplex-1"
     assert dup["generation_config"]["thinking_level"] == "low"
+
+
+def test_settings_key_persistence_and_test_endpoint() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        app = create_app(data_dir=Path(tmp))
+        try:
+            with TestClient(app) as client:
+                # 1. Save a Gemini key even if provider sent as 'none' -> auto-detects gemini
+                r1 = client.patch(
+                    "/api/settings",
+                    json={"providers": {"cloud_provider": "none", "cloud_api_key": "AIzaSyFakeTestKey1234567890"}},
+                )
+                assert r1.status_code == 200
+                p1 = r1.json()["providers"]
+                assert p1["cloud_provider"] == "gemini"
+                assert p1["has_cloud_key"] is True
+                assert "7890" in p1["cloud_key_preview"]
+                assert p1["cloud_api_key"] == ""  # Never leaked back
+
+                # 2. Live config reports ready immediately
+                assert client.get("/api/live/config").json()["gemini_live_ready"] is True
+
+                # 3. Saving settings again with blank key preserves the saved key
+                r2 = client.patch(
+                    "/api/settings",
+                    json={"providers": {"cloud_model": "gemini-2.5-flash", "cloud_api_key": ""}},
+                )
+                assert r2.status_code == 200
+                assert r2.json()["providers"]["has_cloud_key"] is True
+                assert r2.json()["providers"]["cloud_model"] == "gemini-2.5-flash"
+
+                # 4. Explicitly clearing key removes it
+                r3 = client.patch("/api/settings", json={"providers": {"clear_cloud_key": True}})
+                assert r3.status_code == 200
+                assert r3.json()["providers"]["has_cloud_key"] is False
+                assert client.get("/api/live/config").json()["gemini_live_ready"] is False
+
+                # 5. /api/settings/test returns clear error when key is empty
+                tr = client.post("/api/settings/test", json={"provider": "gemini", "api_key": ""})
+                assert tr.status_code == 200
+                assert tr.json()["ok"] is False
+        finally:
+            app.state.holi.storage.close()

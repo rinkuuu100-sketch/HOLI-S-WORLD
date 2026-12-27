@@ -61,27 +61,26 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v2.1.0
+      - name: Publish GitHub Release v3.0.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.0
-          name: "Holi (होली) v2.1.0 — Official Gemini Live SDK + 20 Windows x64 Tools"
+          tag_name: v3.0.0
+          name: "Holi (होली) v3.0.0 — Compact Voice-First + Model Dropdown & API Test"
           body: |
-            ## Holi (होली) v2.1.0 — Upgraded with `One v0.3.1` Proven Architecture
+            ## Holi (होली) v3.0.0 — छोटा, स्मूथ और पूरी तरह Voice-First!
 
-            ### v2.1.0 में बड़े अपग्रेड:
-            - **Official `google-genai >= 3.11.0` Live Interactions SDK (`v1beta`)** + Auto-Reconnect (`interaction.requires_reconnection`)
-            - **Gemini Live 1** (default, हिन्दी/Hinglish/English) + **Gemini Live Duplex 1** (Preview) मॉडल स्विचर
-            - **20 Studio Voices** (`Fola` default, `Sulafat`, `Aoede`, `Zephyr`, `Puck`, आदि)
-            - **Live Audio-Reactive Optical Orb** (आपकी आवाज़ और Holi के बोलने की RMS वॉल्यूम के साथ लाइव रिएक्ट करता है)
-            - **Word-by-Word Streaming Captions** (सही User / Model लेबल के साथ — `output.transcript.start` ट्रैकिंग फिक्स)
-            - **20 असली Windows PC कंट्रोल टूल्स:** `list_windows`, `focus_window`, सुरक्षित `file_search`, टैब कंट्रोल, लिंक कॉपी, कॉपी/पेस्ट, यूनिकोड हिन्दी/इंग्लिश टाइपिंग, क्लिक/स्क्रॉल, ऐप्स, Google/YouTube सर्च, PowerShell
+            ### v3.0.0 में सभी बड़े सुधार:
+            - **Compact Mini Window (`440×670`):** अब भारी-भरकम बड़ा इंटरफ़ेस नहीं — छोटा, साफ़, फ्लोटिंग वॉइस असिस्टेंट (**Always-on-Top Pin** और ज़रूरत होने पर **Expand Studio** बटन)।
+            - **100% Voice-First कंट्रोल:** बड़ा Live Audio-Reactive Orb + **Live Mic Level Bar** + ग्लोबल शॉर्टकट (**`Ctrl+Shift+Space`** बोलने के लिए, **`Alt+Space`** दिखाने/छिपाने के लिए, **`Alt+Shift+Q`** इमरजेंसी STOP)। टेक्स्ट बॉक्स अब डिफ़ॉल्ट रूप से छुपा है (छोटा कीबोर्ड आइकन दबाने पर खुलता है)।
+            - **Settings API Key Save Bug फिक्स:** `AIza...` key डालने पर **auto-detect**, साफ **`✓ Key Saved (AIza•••xxxx)`** बैज, **Show/Hide**, और **Remove Key** बटन।
+            - **Cloud Model Dropdown (`<select>`):** अब हर प्रोवाइडर (Gemini / OpenAI / Anthropic) के लिए मॉडल चुनने का पूरा ड्रॉपडाउन + Custom मॉडल विकल्प!
+            - **असली `Test API & Load Models` बटन:** आपकी API Key को तुरंत टेस्ट करके आपके अकाउंट के **सभी उपलब्ध लाइव मॉडल्स** ड्रॉपडाउन में लोड करता है!
 
             ### डाउनलोड फाइल्स (Windows 10/11 x64):
-            - **Holi-2.1.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-2.1.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
+            - **Holi-3.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-3.0.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
           files: |
-            desktop/release/Holi-2.1.0-x64.exe
-            desktop/release/Holi-Portable-2.1.0-x64.exe
+            desktop/release/Holi-3.0.0-x64.exe
+            desktop/release/Holi-Portable-3.0.0-x64.exe
           draft: false
           prerelease: false

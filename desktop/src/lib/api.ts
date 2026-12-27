@@ -50,6 +50,11 @@ export const api = {
   getSettings: () => request<Record<string, any>>("/api/settings"),
   updateSettings: (patch: Record<string, any>) =>
     request<Record<string, any>>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  testConnection: (payload: { provider: string; api_key?: string; base_url?: string; model?: string }) =>
+    request<{ ok: boolean; provider?: string; latency_ms?: number; models?: string[]; message?: string; error?: string }>(
+      "/api/settings/test",
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
 
   liveConfig: () =>
     request<{
@@ -57,6 +62,8 @@ export const api = {
       model: string;
       models?: string[];
       default_voice: string;
+      default_language?: string;
+      default_backend?: "local_windows" | "dry_run_sandbox";
       voices: string[];
       voice_options?: Array<{ name: string; style: string }>;
       languages: Array<{ code: string; label: string }>;

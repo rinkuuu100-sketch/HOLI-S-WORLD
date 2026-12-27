@@ -113,6 +113,13 @@ class LiveSessionRequest(BaseModel):
     thinking_level: str = "low"
 
 
+class TestConnectionRequest(BaseModel):
+    provider: str = "gemini"
+    api_key: str = ""
+    base_url: str = ""
+    model: str = ""
+
+
 class HoliAppContext:
     def __init__(self, data_dir: Path | None = None) -> None:
         self.config_store = ConfigStore(data_dir=data_dir)
@@ -214,6 +221,107 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         ctx.config_store.apply_patch(patch)
         ctx.refresh_config_dependents()
         return ctx.config_store.public_dict()
+
+    @app.post("/api/settings/test")
+    async def test_connection(req: TestConnectionRequest) -> dict[str, Any]:
+        import time
+        import httpx
+
+        t0 = time.perf_counter()
+        p = ctx.config_store.config.providers
+        provider = (req.provider or p.cloud_provider or "gemini").lower()
+        key = (req.api_key or "").strip()
+        if not key or key.startswith("***") or "•••" in key:
+            key = p.local_api_key if provider == "ollama" else p.cloud_api_key
+        key = (key or "").strip()
+
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                if provider == "gemini":
+                    if not key:
+                        return {"ok": False, "error": "Gemini API Key खाली है। पहले key पेस्ट करें।"}
+                    r = await client.get(
+                        "https://generativelanguage.googleapis.com/v1beta/models",
+                        params={"key": key, "pageSize": 50},
+                    )
+                    if r.status_code != 200:
+                        return {
+                            "ok": False,
+                            "status_code": r.status_code,
+                            "error": f"Gemini HTTP {r.status_code}: API Key गलत या अस्वीकार हुई।",
+                        }
+                    data = r.json()
+                    models = sorted(
+                        {
+                            str(m.get("name", "")).replace("models/", "")
+                            for m in data.get("models", [])
+                            if m.get("name")
+                        }
+                    )
+                    # Put recommended live & fast models at top
+                    priority = ["gemini-live-1", "gemini-live-duplex-1", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.8-flash"]
+                    ordered = [m for m in priority if m in models] + [m for m in models if m not in priority]
+                    if "gemini-live-1" not in ordered:
+                        ordered.insert(0, "gemini-live-1")
+                    return {
+                        "ok": True,
+                        "provider": "gemini",
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                        "models": ordered[:40],
+                        "message": f"Connected! {len(ordered)} Gemini models ready.",
+                    }
+
+                if provider == "openai":
+                    if not key:
+                        return {"ok": False, "error": "OpenAI API Key खाली है।"}
+                    url = (req.base_url or p.cloud_base_url or "https://api.openai.com/v1").rstrip("/") + "/models"
+                    r = await client.get(url, headers={"Authorization": f"Bearer {key}"})
+                    if r.status_code != 200:
+                        return {"ok": False, "status_code": r.status_code, "error": f"OpenAI HTTP {r.status_code}"}
+                    models = sorted([str(m.get("id", "")) for m in r.json().get("data", []) if m.get("id")])
+                    return {
+                        "ok": True,
+                        "provider": "openai",
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                        "models": models[:40],
+                        "message": f"Connected! {len(models)} OpenAI models ready.",
+                    }
+
+                if provider == "anthropic":
+                    if not key:
+                        return {"ok": False, "error": "Anthropic API Key खाली है।"}
+                    r = await client.get(
+                        "https://api.anthropic.com/v1/models",
+                        headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+                    )
+                    if r.status_code != 200:
+                        return {"ok": False, "status_code": r.status_code, "error": f"Anthropic HTTP {r.status_code}"}
+                    models = [str(m.get("id", "")) for m in r.json().get("data", []) if m.get("id")]
+                    return {
+                        "ok": True,
+                        "provider": "anthropic",
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                        "models": models[:30],
+                        "message": f"Connected! {len(models)} Anthropic models ready.",
+                    }
+
+                if provider in {"ollama", "local", "custom"}:
+                    base = (req.base_url or p.local_base_url or "http://127.0.0.1:11434/v1").rstrip("/")
+                    r = await client.get(f"{base}/models", headers={"Authorization": f"Bearer {key or 'ollama'}"})
+                    if r.status_code != 200:
+                        return {"ok": False, "status_code": r.status_code, "error": f"Endpoint HTTP {r.status_code}"}
+                    models = [str(m.get("id", "")) for m in r.json().get("data", []) if m.get("id")]
+                    return {
+                        "ok": True,
+                        "provider": provider,
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                        "models": models[:30],
+                        "message": f"Connected! {len(models)} models ready.",
+                    }
+
+                return {"ok": False, "error": f"Unsupported provider: {provider}"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)[:220]}
 
     # Runs & Orchestration
     @app.get("/api/runs")
@@ -365,20 +473,24 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # Live Voice + Real Windows PC Control (Gemini Live 1 + Instant Hindi/English Parser)
     def _resolve_gemini_key() -> str:
         p = ctx.config_store.config.providers
-        if p.cloud_provider == "gemini" and p.cloud_api_key.strip():
-            return p.cloud_api_key.strip()
+        raw = p.cloud_api_key.strip()
+        if raw and (p.cloud_provider == "gemini" or raw.startswith("AIza")):
+            return raw
         import os
 
         return os.environ.get("GEMINI_API_KEY", "").strip()
 
     @app.get("/api/live/config")
     async def live_config() -> dict[str, Any]:
+        p = ctx.config_store.config.providers
         key = _resolve_gemini_key()
         return {
             "gemini_live_ready": bool(key),
-            "model": DEFAULT_LIVE_MODEL,
+            "model": p.live_model or DEFAULT_LIVE_MODEL,
             "models": SUPPORTED_LIVE_MODELS,
-            "default_voice": DEFAULT_VOICE,
+            "default_voice": p.live_voice or DEFAULT_VOICE,
+            "default_language": p.live_language or "hi-IN",
+            "default_backend": ctx.config_store.config.default_backend.value,
             "voices": [v[0] for v in CURATED_VOICES],
             "voice_options": [{"name": n, "style": s} for n, s in CURATED_VOICES],
             "languages": [

@@ -2,5 +2,5 @@
 
 __app_name__ = "Holi"
 __display_name__ = "Holi (होली)"
-__version__ = "2.1.0"
+__version__ = "3.0.0"
 __target_platform__ = "windows-x64"

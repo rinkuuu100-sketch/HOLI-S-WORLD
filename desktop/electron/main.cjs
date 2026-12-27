@@ -5,11 +5,14 @@ const fs = require("node:fs");
 
 let mainWindow = null;
 let backendProcess = null;
+let isPinned = false;
 const BACKEND_PORT = process.env.HOLI_PORT || "8765";
 const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 
+const COMPACT_SIZE = { width: 440, height: 670 };
+const EXPANDED_SIZE = { width: 1320, height: 840 };
+
 function startBackendIfBundled() {
-  // In packaged Windows x64 builds, spawn bundled PyInstaller holi-backend.exe
   const bundledExe = path.join(process.resourcesPath, "backend", "holi-backend.exe");
   if (app.isPackaged && fs.existsSync(bundledExe)) {
     backendProcess = spawn(bundledExe, [], {
@@ -20,7 +23,7 @@ function startBackendIfBundled() {
   }
 }
 
-async function waitForBackend(timeoutMs = 10000) {
+async function waitForBackend(timeoutMs = 12000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -34,13 +37,14 @@ async function waitForBackend(timeoutMs = 10000) {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1080,
-    minHeight: 700,
+    width: COMPACT_SIZE.width,
+    height: COMPACT_SIZE.height,
+    minWidth: 380,
+    minHeight: 520,
     backgroundColor: "#0B0D14",
-    title: "Holi (होली) — Computer-Use Agent OS",
+    title: "Holi (होली)",
     autoHideMenuBar: true,
+    alwaysOnTop: isPinned,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -66,12 +70,17 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    if (permission === "media" || permission === "audioCapture" || permission === "clipboard-read") {
-      callback(true);
-      return;
-    }
-    callback(false);
+  // Always allow microphone, audio capture & clipboard inside Holi desktop window
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    return permission === "media" || permission === "audioCapture" || permission === "clipboard-read";
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(
+      permission === "media" ||
+        permission === "audioCapture" ||
+        permission === "clipboard-read" ||
+        permission === "mediaKeySystem"
+    );
   });
 
   startBackendIfBundled();
@@ -80,7 +89,26 @@ app.whenReady().then(async () => {
   }
   createWindow();
 
-  // Global emergency kill-switch hotkey for Windows x64
+  // Global Hotkey 1: Alt+Space -> Show / Hide compact Holi window
+  globalShortcut.register("Alt+Space", () => {
+    if (!mainWindow) return;
+    if (mainWindow.isVisible() && mainWindow.isFocused()) {
+      mainWindow.hide();
+    } else {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  // Global Hotkey 2: Ctrl+Shift+Space -> Toggle Live Voice ON/OFF from anywhere
+  globalShortcut.register("CommandOrControl+Shift+Space", () => {
+    if (!mainWindow) return;
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send("holi:toggle-voice");
+  });
+
+  // Global Hotkey 3: Alt+Shift+Q -> Instant Emergency STOP
   globalShortcut.register("Alt+Shift+Q", () => {
     fetch(`${BACKEND_URL}/api/safety/kill`, { method: "POST" }).catch(() => {});
     if (mainWindow) {
@@ -94,6 +122,20 @@ app.whenReady().then(async () => {
     electron: process.versions.electron,
     backendUrl: BACKEND_URL,
   }));
+
+  ipcMain.handle("holi:set-window-mode", (_ev, mode) => {
+    if (!mainWindow) return false;
+    const size = mode === "expanded" ? EXPANDED_SIZE : COMPACT_SIZE;
+    mainWindow.setSize(size.width, size.height, true);
+    mainWindow.center();
+    return true;
+  });
+
+  ipcMain.handle("holi:toggle-pin", () => {
+    isPinned = !isPinned;
+    if (mainWindow) mainWindow.setAlwaysOnTop(isPinned);
+    return isPinned;
+  });
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

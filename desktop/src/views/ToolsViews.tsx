@@ -244,101 +244,422 @@ export function McpView({ manifest }: { manifest: any | null }) {
   );
 }
 
-/* ---------- Settings & Providers ---------- */
+/* ---------- Settings & Providers (v3.0 — Dropdown Models + Real API Test + Reliable Key Save) ---------- */
+const PROVIDER_MODELS: Record<string, string[]> = {
+  gemini: [
+    "gemini-live-1",
+    "gemini-live-duplex-1",
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+  ],
+  openai: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"],
+  anthropic: ["claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"],
+  custom: [],
+  none: [],
+};
+
 export function SettingsView({
   settings,
   onSave,
+  onTest,
+  compact = false,
 }: {
   settings: Record<string, any> | null;
-  onSave: (patch: Record<string, any>) => Promise<void>;
+  onSave: (patch: Record<string, any>) => Promise<Record<string, any> | void>;
+  onTest: (payload: { provider: string; api_key?: string; base_url?: string; model?: string }) => Promise<{
+    ok: boolean;
+    latency_ms?: number;
+    models?: string[];
+    message?: string;
+    error?: string;
+  }>;
+  compact?: boolean;
 }) {
-  const [cloudProvider, setCloudProvider] = useState(settings?.providers?.cloud_provider ?? "none");
-  const [cloudModel, setCloudModel] = useState(settings?.providers?.cloud_model ?? "gemini-2.5-flash");
-  const [cloudKey, setCloudKey] = useState(settings?.providers?.cloud_api_key ?? "");
-  const [localEnabled, setLocalEnabled] = useState(Boolean(settings?.providers?.local_enabled));
-  const [localUrl, setLocalUrl] = useState(settings?.providers?.local_base_url ?? "http://127.0.0.1:11434/v1");
-  const [localModel, setLocalModel] = useState(settings?.providers?.local_model ?? "qwen2.5-vl:7b");
-  const [omniUrl, setOmniUrl] = useState(settings?.omniparser_endpoint ?? "");
-  const [e2bUrl, setE2bUrl] = useState(settings?.e2b_sandbox_url ?? "");
-  const [useNut, setUseNut] = useState(Boolean(settings?.use_nut_bridge));
-  const [savedMsg, setSavedMsg] = useState("");
+  const [cloudProvider, setCloudProvider] = useState<string>("gemini");
+  const [cloudModel, setCloudModel] = useState<string>("gemini-live-1");
+  const [customModel, setCustomModel] = useState<string>("");
+  const [cloudKeyInput, setCloudKeyInput] = useState<string>("");
+  const [showKey, setShowKey] = useState<boolean>(false);
+  const [hasSavedKey, setHasSavedKey] = useState<boolean>(false);
+  const [keyPreview, setKeyPreview] = useState<string>("");
+  const [liveModel, setLiveModel] = useState<string>("gemini-live-1");
+  const [liveVoice, setLiveVoice] = useState<string>("Fola");
+  const [liveLang, setLiveLang] = useState<string>("hi-IN");
+  const [defaultBackend, setDefaultBackend] = useState<string>("local_windows");
+  const [availableModels, setAvailableModels] = useState<string[]>(PROVIDER_MODELS.gemini);
 
-  const save = async () => {
-    await onSave({
-      omniparser_endpoint: omniUrl,
-      e2b_sandbox_url: e2bUrl,
-      use_nut_bridge: useNut,
-      providers: {
-        cloud_provider: cloudProvider,
-        cloud_model: cloudModel,
-        cloud_api_key: cloudKey,
-        local_enabled: localEnabled,
-        local_base_url: localUrl,
-        local_model: localModel,
-      },
+  const [localEnabled, setLocalEnabled] = useState<boolean>(false);
+  const [localUrl, setLocalUrl] = useState<string>("http://127.0.0.1:11434/v1");
+  const [localModel, setLocalModel] = useState<string>("qwen2.5-vl:7b");
+  const [omniUrl, setOmniUrl] = useState<string>("");
+  const [e2bUrl, setE2bUrl] = useState<string>("");
+  const [useNut, setUseNut] = useState<boolean>(false);
+
+  const [saving, setSaving] = useState<boolean>(false);
+  const [testing, setTesting] = useState<boolean>(false);
+  const [savedMsg, setSavedMsg] = useState<string>("");
+  const [errorMsg, setErrorMsg] = useState<string>("");
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  React.useEffect(() => {
+    if (!settings) return;
+    const p = settings.providers ?? {};
+    const prov = p.cloud_provider || "gemini";
+    setCloudProvider(prov);
+    const savedModel = p.cloud_model || PROVIDER_MODELS[prov]?.[0] || "gemini-live-1";
+    const baseList = PROVIDER_MODELS[prov] ?? [];
+    setAvailableModels((prev) => {
+      const merged = Array.from(new Set([...baseList, savedModel, ...prev.filter((x) => baseList.length === 0)]));
+      return merged.filter(Boolean);
     });
-    setSavedMsg("Settings saved to %APPDATA%\\Holi\\config.json");
-    setTimeout(() => setSavedMsg(""), 3000);
+    setCloudModel(savedModel);
+    setHasSavedKey(Boolean(p.has_cloud_key));
+    setKeyPreview(p.cloud_key_preview || "");
+    setLiveModel(p.live_model || "gemini-live-1");
+    setLiveVoice(p.live_voice || "Fola");
+    setLiveLang(p.live_language || "hi-IN");
+    setDefaultBackend(settings.default_backend || "local_windows");
+    setLocalEnabled(Boolean(p.local_enabled));
+    setLocalUrl(p.local_base_url || "http://127.0.0.1:11434/v1");
+    setLocalModel(p.local_model || "qwen2.5-vl:7b");
+    setOmniUrl(settings.omniparser_endpoint || "");
+    setE2bUrl(settings.e2b_sandbox_url || "");
+    setUseNut(Boolean(settings.use_nut_bridge));
+  }, [settings]);
+
+  const handleProviderChange = (prov: string) => {
+    setCloudProvider(prov);
+    const list = PROVIDER_MODELS[prov] ?? [];
+    setAvailableModels(list);
+    if (list.length > 0 && !list.includes(cloudModel)) {
+      setCloudModel(list[0]);
+    }
+    setTestResult(null);
   };
 
-  return (
-    <div className="glass-panel max-w-3xl space-y-5 rounded-2xl p-5">
-      <h2 className="text-base font-semibold text-white">Providers, Local Edge (Mano-P), OmniParser & E2B</h2>
+  const finalModel = cloudModel === "__custom__" ? customModel.trim() || "gemini-live-1" : cloudModel;
 
+  const save = async () => {
+    setSaving(true);
+    setErrorMsg("");
+    setSavedMsg("");
+    try {
+      const patch: Record<string, any> = {
+        default_backend: defaultBackend,
+        omniparser_endpoint: omniUrl.trim(),
+        e2b_sandbox_url: e2bUrl.trim(),
+        use_nut_bridge: useNut,
+        providers: {
+          cloud_provider: cloudProvider,
+          cloud_model: finalModel,
+          live_model: liveModel,
+          live_voice: liveVoice,
+          live_language: liveLang,
+          local_enabled: localEnabled,
+          local_base_url: localUrl.trim(),
+          local_model: localModel.trim(),
+        },
+      };
+      if (cloudKeyInput.trim()) {
+        patch.providers.cloud_api_key = cloudKeyInput.trim();
+      }
+      const updated = await onSave(patch);
+      if (updated?.providers) {
+        setHasSavedKey(Boolean(updated.providers.has_cloud_key));
+        setKeyPreview(updated.providers.cloud_key_preview || "");
+      } else if (cloudKeyInput.trim()) {
+        setHasSavedKey(true);
+      }
+      setCloudKeyInput("");
+      setSavedMsg("✓ Settings और API Key सफलतापूर्वक सेव हो गईं!");
+      setTimeout(() => setSavedMsg(""), 4000);
+    } catch (err: any) {
+      setErrorMsg(`Save failed: ${err?.message || err}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clearSavedKey = async () => {
+    setSaving(true);
+    setErrorMsg("");
+    try {
+      await onSave({ providers: { clear_cloud_key: true } });
+      setHasSavedKey(false);
+      setKeyPreview("");
+      setCloudKeyInput("");
+      setTestResult(null);
+      setSavedMsg("Saved API Key हटा दी गई।");
+      setTimeout(() => setSavedMsg(""), 3000);
+    } catch (err: any) {
+      setErrorMsg(String(err?.message || err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testApi = async () => {
+    setTesting(true);
+    setTestResult(null);
+    setErrorMsg("");
+    try {
+      // Save entered key automatically so user never loses it after a successful test
+      const res = await onTest({
+        provider: cloudProvider === "none" ? "gemini" : cloudProvider,
+        api_key: cloudKeyInput.trim(),
+        model: finalModel,
+      });
+      if (res.ok) {
+        if (res.models && res.models.length > 0) {
+          setAvailableModels(res.models);
+          if (!res.models.includes(cloudModel) && cloudModel !== "__custom__") {
+            setCloudModel(res.models[0]);
+          }
+        }
+        setTestResult({
+          ok: true,
+          text: `✓ ${res.message || "Connected"} (${res.latency_ms ?? 0}ms)`,
+        });
+      } else {
+        setTestResult({ ok: false, text: `✕ ${res.error || "Connection failed"}` });
+      }
+    } catch (err: any) {
+      setTestResult({ ok: false, text: `✕ ${err?.message || err}` });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const dropdownList =
+    availableModels.length > 0 ? availableModels : PROVIDER_MODELS[cloudProvider] ?? ["gemini-live-1"];
+
+  return (
+    <div className={`glass-panel space-y-4 rounded-2xl ${compact ? "p-4" : "max-w-3xl p-5"}`}>
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-bold text-white">AI Provider, Model & API Settings</h2>
+        {hasSavedKey ? (
+          <Badge tone="emerald">✓ Key Saved ({keyPreview || "active"})</Badge>
+        ) : (
+          <Badge tone="amber">API Key Required</Badge>
+        )}
+      </div>
+
+      {/* Cloud Provider & Model Dropdown */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-xs text-slate-300">
-          Cloud VLM Provider
-          <select value={cloudProvider} onChange={(e) => setCloudProvider(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-slate-100">
-            <option value="none">None (Offline Demo)</option>
-            <option value="gemini">Google Gemini</option>
+          Cloud Provider
+          <select
+            value={cloudProvider}
+            onChange={(e) => handleProviderChange(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100 focus:border-pink-500 focus:outline-none"
+          >
+            <option value="gemini">Google Gemini (Recommended)</option>
             <option value="openai">OpenAI</option>
             <option value="anthropic">Anthropic Claude</option>
             <option value="custom">Custom OpenAI-Compatible</option>
+            <option value="none">None (Offline Only)</option>
           </select>
         </label>
+
         <label className="text-xs text-slate-300">
           Cloud Model Name
-          <input value={cloudModel} onChange={(e) => setCloudModel(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-slate-100" />
-        </label>
-        <label className="text-xs text-slate-300 sm:col-span-2">
-          Cloud API Key (stored locally only)
-          <input type="password" value={cloudKey} onChange={(e) => setCloudKey(e.target.value)} placeholder="Paste key or leave blank for Offline Demo" className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-slate-100" />
+          {cloudProvider === "custom" || cloudModel === "__custom__" ? (
+            <div className="mt-1 flex gap-1.5">
+              <input
+                value={cloudModel === "__custom__" ? customModel : cloudModel}
+                onChange={(e) =>
+                  cloudModel === "__custom__" ? setCustomModel(e.target.value) : setCloudModel(e.target.value)
+                }
+                placeholder="e.g. gemini-2.5-flash"
+                className="w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+              />
+              {cloudModel === "__custom__" && (
+                <button
+                  onClick={() => setCloudModel(dropdownList[0] || "gemini-live-1")}
+                  className="rounded-xl border border-slate-700 px-2 text-[10px] text-slate-300"
+                >
+                  List
+                </button>
+              )}
+            </div>
+          ) : (
+            <select
+              value={dropdownList.includes(cloudModel) ? cloudModel : dropdownList[0] || ""}
+              onChange={(e) => setCloudModel(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+            >
+              {dropdownList.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+              <option value="__custom__">Custom model name...</option>
+            </select>
+          )}
         </label>
       </div>
 
-      <div className="border-t border-slate-800 pt-4">
-        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
-          <input type="checkbox" checked={localEnabled} onChange={(e) => setLocalEnabled(e.target.checked)} />
-          Enable Local Edge GUI-VLA (Mano-P / Ollama / llama.cpp / vLLM)
-        </label>
-        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <input value={localUrl} onChange={(e) => setLocalUrl(e.target.value)} placeholder="http://127.0.0.1:11434/v1" className="rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100" />
-          <input value={localModel} onChange={(e) => setLocalModel(e.target.value)} placeholder="qwen2.5-vl:7b" className="rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100" />
+      {/* API Key Input + Show/Hide + Clear */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs text-slate-300">
+          <span>API Key (सिर्फ़ आपके Windows PC पर सेव होती है)</span>
+          {hasSavedKey && (
+            <button onClick={clearSavedKey} className="text-[11px] text-rose-300 hover:underline">
+              Remove Saved Key
+            </button>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <input
+            type={showKey ? "text" : "password"}
+            value={cloudKeyInput}
+            onChange={(e) => setCloudKeyInput(e.target.value)}
+            placeholder={
+              hasSavedKey
+                ? `Saved: ${keyPreview} — नई key बदलने के लिए यहाँ पेस्ट करें`
+                : "AIza... (Google AI Studio API Key यहाँ पेस्ट करें)"
+            }
+            className="flex-1 rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+          />
+          <button
+            onClick={() => setShowKey((s) => !s)}
+            className="rounded-xl border border-slate-700 bg-slate-800/80 px-3 text-[11px] text-slate-200"
+          >
+            {showKey ? "Hide" : "Show"}
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2">
-        <label className="text-xs text-slate-300">
-          External OmniParser V2 Endpoint (optional)
-          <input value={omniUrl} onChange={(e) => setOmniUrl(e.target.value)} placeholder="http://127.0.0.1:8000" className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-slate-100" />
-        </label>
-        <label className="text-xs text-slate-300">
-          Remote E2B Sandbox Endpoint (optional)
-          <input value={e2bUrl} onChange={(e) => setE2bUrl(e.target.value)} placeholder="https://your-sandbox-endpoint" className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-slate-100" />
-        </label>
-      </div>
-
-      <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-        <input type="checkbox" checked={useNut} onChange={(e) => setUseNut(e.target.checked)} />
-        Route mouse/keyboard through TypeScript nut.js Bridge (http://127.0.0.1:8788)
-      </label>
-
-      <div className="flex items-center gap-3">
-        <button onClick={save} className="holi-gradient-bg inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-semibold text-white">
-          <Save className="h-3.5 w-3.5" /> Save Settings
+      {/* Test + Save Buttons */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={save}
+          disabled={saving}
+          className="holi-gradient-bg inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          {saving ? "Saving..." : "Save Settings"}
         </button>
-        {savedMsg && <span className="text-xs text-emerald-300">{savedMsg}</span>}
+        <button
+          onClick={testApi}
+          disabled={testing}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+        >
+          {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+          {testing ? "Testing..." : "Test API & Load Models"}
+        </button>
       </div>
+
+      {savedMsg && <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">{savedMsg}</div>}
+      {errorMsg && <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{errorMsg}</div>}
+      {testResult && (
+        <div
+          className={`rounded-xl border px-3 py-2 text-xs ${
+            testResult.ok
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+              : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+          }`}
+        >
+          {testResult.text}
+        </div>
+      )}
+
+      {/* Live Voice Preferences */}
+      <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-3 sm:grid-cols-2">
+        <label className="text-xs text-slate-300">
+          Live Voice Model
+          <select
+            value={liveModel}
+            onChange={(e) => setLiveModel(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+          >
+            <option value="gemini-live-1">gemini-live-1 (Hindi + 70 langs)</option>
+            <option value="gemini-live-duplex-1">gemini-live-duplex-1 (Preview)</option>
+          </select>
+        </label>
+        <label className="text-xs text-slate-300">
+          Voice Name
+          <select
+            value={liveVoice}
+            onChange={(e) => setLiveVoice(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+          >
+            {["Fola", "Sulafat", "Aoede", "Zephyr", "Puck", "Charon", "Kore", "Leda", "Orus", "Callirrhoe"].map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-slate-300">
+          Spoken Language
+          <select
+            value={liveLang}
+            onChange={(e) => setLiveLang(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+          >
+            <option value="hi-IN">हिन्दी / Hinglish (India)</option>
+            <option value="en-IN">English (India)</option>
+            <option value="en-US">English (US)</option>
+          </select>
+        </label>
+        <label className="text-xs text-slate-300">
+          Default PC Control Mode
+          <select
+            value={defaultBackend}
+            onChange={(e) => setDefaultBackend(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+          >
+            <option value="local_windows">Live Windows PC (Real Control)</option>
+            <option value="dry_run_sandbox">Safe Sandbox (Test Only)</option>
+          </select>
+        </label>
+      </div>
+
+      {/* Collapsible Advanced Options */}
+      <details className="rounded-xl border border-slate-800 bg-[#0D111C] p-3 text-xs text-slate-300">
+        <summary className="cursor-pointer font-semibold text-slate-200">
+          Advanced (Local Ollama, OmniParser, E2B, nut.js Bridge)
+        </summary>
+        <div className="mt-3 space-y-3">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={localEnabled} onChange={(e) => setLocalEnabled(e.target.checked)} />
+            Enable Local Edge GUI-VLA (Ollama / LM Studio)
+          </label>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              value={localUrl}
+              onChange={(e) => setLocalUrl(e.target.value)}
+              placeholder="http://127.0.0.1:11434/v1"
+              className="rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+            />
+            <input
+              value={localModel}
+              onChange={(e) => setLocalModel(e.target.value)}
+              placeholder="qwen2.5-vl:7b"
+              className="rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+            />
+            <input
+              value={omniUrl}
+              onChange={(e) => setOmniUrl(e.target.value)}
+              placeholder="OmniParser V2 URL (optional)"
+              className="rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+            />
+            <input
+              value={e2bUrl}
+              onChange={(e) => setE2bUrl(e.target.value)}
+              placeholder="E2B Sandbox URL (optional)"
+              className="rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
+            />
+          </div>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={useNut} onChange={(e) => setUseNut(e.target.checked)} />
+            Route control through TypeScript nut.js Bridge (127.0.0.1:8788)
+          </label>
+        </div>
+      </details>
     </div>
   );
 }
