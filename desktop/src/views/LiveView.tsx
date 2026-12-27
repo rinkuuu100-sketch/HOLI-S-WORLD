@@ -83,20 +83,30 @@ const QUICK_ACTIONS = [
   { labelHi: "कॉपी (Ctrl+C)", labelEn: "Copy", tool: "copy_selection", args: {} },
   { labelHi: "पेस्ट (Ctrl+V)", labelEn: "Paste", tool: "paste_text", args: {} },
   { labelHi: "नोटपैड खोलो", labelEn: "Notepad", tool: "open_app", args: { app_name: "notepad" } },
+  { labelHi: "खुली विंडो", labelEn: "Windows", tool: "list_windows", args: {} },
   { labelHi: "डेस्कटॉप", labelEn: "Desktop", tool: "window_control", args: { action: "show_desktop" } },
   { labelHi: "नीचे स्क्रॉल", labelEn: "Scroll Down", tool: "scroll_screen", args: { direction: "down", amount: 5 } },
 ];
 
 export function LiveView({ lang, onConfigChanged }: Props) {
   const [liveReady, setLiveReady] = useState(false);
-  const [voices, setVoices] = useState<string[]>(["Fola", "Aoede", "Puck", "Charon", "Kore"]);
+  const [models, setModels] = useState<string[]>(["gemini-live-1", "gemini-live-duplex-1"]);
+  const [liveModel, setLiveModel] = useState("gemini-live-1");
+  const [voiceOptions, setVoiceOptions] = useState<Array<{ name: string; style: string }>>([
+    { name: "Fola", style: "Default — Natural & Balanced" },
+    { name: "Sulafat", style: "Warm" },
+    { name: "Aoede", style: "Breezy" },
+    { name: "Puck", style: "Upbeat" },
+  ]);
   const [voice, setVoice] = useState("Fola");
   const [language, setLanguage] = useState(lang === "hi" ? "hi-IN" : "en-IN");
   const [backend, setBackend] = useState<"local_windows" | "dry_run_sandbox">("local_windows");
-  const [shareScreen, setShareScreen] = useState(true);
+  const [shareScreen, setShareScreen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [mode, setMode] = useState<"idle" | "gemini_live" | "quick_voice">("idle");
   const [orbState, setOrbState] = useState<"idle" | "listening" | "speaking" | "acting" | "connecting">("idle");
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [toolCount, setToolCount] = useState(20);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [savingKey, setSavingKey] = useState(false);
   const [textInput, setTextInput] = useState("");
@@ -112,15 +122,17 @@ export function LiveView({ lang, onConfigChanged }: Props) {
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const recognitionRef = useRef<any>(null);
   const mutedRef = useRef(false);
+  const modeRef = useRef<"idle" | "gemini_live" | "quick_voice">("idle");
   const endRef = useRef<HTMLDivElement | null>(null);
 
   mutedRef.current = muted;
+  modeRef.current = mode;
 
-  const pushLine = (role: ChatLine["role"], text: string, extra?: { tool?: string; ok?: boolean }) => {
+  const pushLine = (role: ChatLine["role"], text: string, extra?: { tool?: string; ok?: boolean; id?: string }) => {
     setLines((prev) => [
       ...prev.slice(-80),
       {
-        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: extra?.id || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         role,
         text,
         tool: extra?.tool,
@@ -130,12 +142,38 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     ]);
   };
 
+  const appendStreamingTranscript = (tid: string, role: "user" | "holi", delta: string) => {
+    if (!delta) return;
+    const key = tid ? `tr_${role}_${tid}` : "";
+    setLines((prev) => {
+      if (key) {
+        const idx = prev.findIndex((l) => l.id === key);
+        if (idx >= 0) {
+          const updated = [...prev];
+          updated[idx] = { ...updated[idx], text: updated[idx].text + delta };
+          return updated;
+        }
+      }
+      return [
+        ...prev.slice(-80),
+        {
+          id: key || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          role,
+          text: delta,
+          ts: new Date().toLocaleTimeString(),
+        },
+      ];
+    });
+  };
+
   useEffect(() => {
     api
       .liveConfig()
       .then((cfg) => {
         setLiveReady(cfg.gemini_live_ready);
-        if (cfg.voices?.length) setVoices(cfg.voices);
+        if (cfg.models?.length) setModels(cfg.models);
+        if (cfg.voice_options?.length) setVoiceOptions(cfg.voice_options);
+        if (cfg.tool_count) setToolCount(cfg.tool_count);
         setVoice(cfg.default_voice || "Fola");
       })
       .catch(() => {});
@@ -161,6 +199,17 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     }
   };
 
+  const computeRms = (samples: Float32Array, gain = 4.2): number => {
+    let sum = 0;
+    const step = Math.max(1, Math.floor(samples.length / 256));
+    let count = 0;
+    for (let i = 0; i < samples.length; i += step) {
+      sum += samples[i] * samples[i];
+      count++;
+    }
+    return count > 0 ? Math.min(1, Math.sqrt(sum / count) * gain) : 0;
+  };
+
   const enqueuePcm24k = (b64: string) => {
     if (!playCtxRef.current) {
       playCtxRef.current = new AudioContext({ sampleRate: 24000 });
@@ -169,6 +218,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     const ctx = playCtxRef.current;
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     const floatData = pcm24kB64ToFloat32(b64);
+    setAudioLevel(computeRms(floatData, 4.5));
     const buffer = ctx.createBuffer(1, floatData.length, 24000);
     buffer.copyToChannel(floatData, 0);
     const src = ctx.createBufferSource();
@@ -180,8 +230,9 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     activeSourcesRef.current.push(src);
     src.onended = () => {
       activeSourcesRef.current = activeSourcesRef.current.filter((x) => x !== src);
-      if (activeSourcesRef.current.length === 0 && mode === "gemini_live") {
+      if (activeSourcesRef.current.length === 0 && modeRef.current === "gemini_live") {
         setOrbState("listening");
+        setAudioLevel(0);
       }
     };
   };
@@ -193,10 +244,10 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       utter.lang = language;
       utter.rate = 1.04;
       setOrbState("speaking");
-      utter.onend = () => setOrbState(mode !== "idle" ? "listening" : "idle");
+      utter.onend = () => setOrbState(modeRef.current !== "idle" ? "listening" : "idle");
       window.speechSynthesis.speak(utter);
     } catch {
-      setOrbState(mode !== "idle" ? "listening" : "idle");
+      setOrbState(modeRef.current !== "idle" ? "listening" : "idle");
     }
   };
 
@@ -236,6 +287,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
     }
     setMode("idle");
     setOrbState("idle");
+    setAudioLevel(0);
   };
 
   const startGeminiLive = async () => {
@@ -252,7 +304,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       });
       micStreamRef.current = stream;
 
-      const ws = new WebSocket(liveWsUrl({ voice, language, backend, screen: shareScreen }));
+      const ws = new WebSocket(liveWsUrl({ voice, language, backend, screen: shareScreen, model: liveModel }));
       wsRef.current = ws;
 
       ws.onmessage = (ev) => {
@@ -261,15 +313,23 @@ export function LiveView({ lang, onConfigChanged }: Props) {
           if (msg.type === "ready") {
             setMode("gemini_live");
             setOrbState("listening");
-            pushLine("holi", lang === "hi" ? "नमस्ते! मैं होली हूँ — बोलिए, मैं सुन रही हूँ और आपका PC कंट्रोल करने के लिए तैयार हूँ।" : "Hi! I'm Holi Live — speak naturally, I'm listening and ready to control your PC.");
+            pushLine(
+              "holi",
+              lang === "hi"
+                ? `नमस्ते! मैं होली हूँ (${voice}) — बोलिए, मैं सुन रही हूँ और आपका PC कंट्रोल करने के लिए तैयार हूँ।`
+                : `Hi! I'm Holi Live (${voice}) — speak naturally, I'm listening and ready to control your PC.`
+            );
           } else if (msg.type === "audio") {
             setOrbState("speaking");
             enqueuePcm24k(msg.data);
           } else if (msg.type === "interrupted") {
             flushPlayback();
+            setAudioLevel(0);
             setOrbState("listening");
-          } else if (msg.type === "transcript" && msg.done && msg.text) {
-            pushLine(msg.source === "user" ? "user" : "holi", msg.text);
+          } else if (msg.type === "transcript" && msg.text) {
+            appendStreamingTranscript(msg.transcript_id || "", msg.source === "user" ? "user" : "holi", msg.text);
+          } else if (msg.type === "status" && msg.status === "reconnecting") {
+            setOrbState("connecting");
           } else if (msg.type === "tool_start") {
             setOrbState("acting");
             pushLine("action", `Running ${msg.name}(${JSON.stringify(msg.args ?? {})})`, { tool: msg.name });
@@ -280,7 +340,12 @@ export function LiveView({ lang, onConfigChanged }: Props) {
             setOrbState("listening");
           } else if (msg.type === "error") {
             setErrorMsg(msg.message || "Gemini Live connection error");
-            if (msg.code === "missing_api_key" || msg.code === "create_failed" || msg.code === "ws_connect_failed") {
+            if (
+              msg.code === "missing_api_key" ||
+              msg.code === "create_failed" ||
+              msg.code === "ws_connect_failed" ||
+              msg.code === "reconnect_exhausted"
+            ) {
               stopAll();
             }
           }
@@ -293,9 +358,10 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       };
 
       ws.onclose = () => {
-        if (mode === "gemini_live") {
+        if (modeRef.current === "gemini_live") {
           setMode("idle");
           setOrbState("idle");
+          setAudioLevel(0);
         }
       };
 
@@ -309,6 +375,9 @@ export function LiveView({ lang, onConfigChanged }: Props) {
       processor.onaudioprocess = (e) => {
         if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
         const input = e.inputBuffer.getChannelData(0);
+        if (activeSourcesRef.current.length === 0) {
+          setAudioLevel(computeRms(input, 5.2));
+        }
         const b64 = downsampleToPcm16kB64(input, audioCtx.sampleRate);
         ws.send(JSON.stringify({ type: "audio", data: b64 }));
       };
@@ -511,14 +580,26 @@ export function LiveView({ lang, onConfigChanged }: Props) {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
               <select
+                value={liveModel}
+                onChange={(e) => setLiveModel(e.target.value)}
+                disabled={mode !== "idle"}
+                className="rounded-lg border border-slate-700 bg-[#0F131F] px-2 py-1 text-slate-200"
+              >
+                {models.map((m) => (
+                  <option key={m} value={m}>
+                    {m === "gemini-live-1" ? "Live 1 (Hindi+70)" : "Duplex 1 (Beta)"}
+                  </option>
+                ))}
+              </select>
+              <select
                 value={voice}
                 onChange={(e) => setVoice(e.target.value)}
                 disabled={mode !== "idle"}
                 className="rounded-lg border border-slate-700 bg-[#0F131F] px-2 py-1 text-slate-200"
               >
-                {voices.map((v) => (
-                  <option key={v} value={v}>
-                    Voice: {v}
+                {voiceOptions.map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.name} — {v.style}
                   </option>
                 ))}
               </select>
@@ -549,11 +630,14 @@ export function LiveView({ lang, onConfigChanged }: Props) {
             </div>
           </div>
 
-          {/* Animated Voice Orb */}
+          {/* Audio-Reactive Optical Voice Orb */}
           <div className="my-8 flex flex-col items-center">
             <button
               onClick={mode === "idle" ? handleStart : stopAll}
-              className={`relative flex h-44 w-44 items-center justify-center rounded-full bg-gradient-to-tr transition-all duration-300 ${orbClasses}`}
+              style={{
+                transform: mode !== "idle" ? `scale(${(1 + audioLevel * 0.22).toFixed(3)})` : undefined,
+              }}
+              className={`relative flex h-44 w-44 items-center justify-center rounded-full bg-gradient-to-tr transition-all duration-100 ${orbClasses}`}
             >
               <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full bg-[#0C0F18]/75 backdrop-blur-md">
                 {orbState === "speaking" ? (
@@ -681,7 +765,7 @@ export function LiveView({ lang, onConfigChanged }: Props) {
             <h3 className="text-sm font-semibold text-white">
               {lang === "hi" ? "लाइव बातचीत और PC एक्शन लॉग" : "Live Transcript & PC Action Log"}
             </h3>
-            <span className="text-[11px] text-slate-500">17 PC Tools Connected</span>
+            <span className="text-[11px] text-slate-500">{toolCount} PC Tools Connected</span>
           </div>
 
           <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">

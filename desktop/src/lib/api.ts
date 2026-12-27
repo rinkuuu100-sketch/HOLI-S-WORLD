@@ -22,12 +22,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function liveWsUrl(params: { voice: string; language: string; backend: string; screen: boolean }): string {
+export function liveWsUrl(params: {
+  voice: string;
+  language: string;
+  backend: string;
+  screen: boolean;
+  model?: string;
+}): string {
   const qs = new URLSearchParams({
     voice: params.voice,
     language: params.language,
     backend: params.backend,
     screen: params.screen ? "1" : "0",
+    model: params.model || "gemini-live-1",
   }).toString();
   const base =
     typeof window !== "undefined" && window.location.protocol === "file:"
@@ -48,8 +55,10 @@ export const api = {
     request<{
       gemini_live_ready: boolean;
       model: string;
+      models?: string[];
       default_voice: string;
       voices: string[];
+      voice_options?: Array<{ name: string; style: string }>;
       languages: Array<{ code: string; label: string }>;
       tools: string[];
       tool_count: number;

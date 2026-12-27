@@ -37,8 +37,10 @@ from holi.control.pc_actions import (
     parse_direct_voice_command,
 )
 from holi.live.session import (
+    CURATED_VOICES,
     DEFAULT_LIVE_MODEL,
     DEFAULT_VOICE,
+    SUPPORTED_LIVE_MODELS,
     LiveVoiceBridge,
     create_live_interaction,
 )
@@ -375,8 +377,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {
             "gemini_live_ready": bool(key),
             "model": DEFAULT_LIVE_MODEL,
+            "models": SUPPORTED_LIVE_MODELS,
             "default_voice": DEFAULT_VOICE,
-            "voices": ["Fola", "Aoede", "Puck", "Charon", "Kore", "Fenrir"],
+            "voices": [v[0] for v in CURATED_VOICES],
+            "voice_options": [{"name": n, "style": s} for n, s in CURATED_VOICES],
             "languages": [
                 {"code": "hi-IN", "label": "हिन्दी / Hinglish (India)"},
                 {"code": "en-IN", "label": "English (India)"},
@@ -426,6 +430,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         final_reply = reply if res.get("ok", False) else f"माफ़ करना, यह काम नहीं हो पाया: {res.get('error', 'unknown error')}"
         if tool_name == "copy_current_url" and res.get("clipboard"):
             final_reply = f"हाँ, लिंक कॉपी कर लिया है: {str(res['clipboard'])[:80]}"
+        elif tool_name == "list_windows" and res.get("windows"):
+            final_reply = "खुली हुई विंडो: " + ", ".join(res["windows"][:6])
         return {
             "matched": True,
             "tool": tool_name,
@@ -440,6 +446,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         qp = websocket.query_params
         voice = qp.get("voice", DEFAULT_VOICE)
         language = qp.get("language", "hi-IN")
+        model = qp.get("model", DEFAULT_LIVE_MODEL)
+        thinking_level = qp.get("thinking", "minimal")
         raw_backend = qp.get("backend", ExecutionBackend.LOCAL_WINDOWS.value)
         share_screen = qp.get("screen", "0") in {"1", "true", "yes"}
         try:
@@ -454,6 +462,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             language=language,
             backend=backend,
             share_screen=share_screen,
+            model=model,
+            thinking_level=thinking_level,
         )
 
     # WebSocket Event Stream

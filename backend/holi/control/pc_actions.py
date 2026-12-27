@@ -405,6 +405,35 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "description": "Read and return the current text from the Windows clipboard.",
         "parameters": {"type": "object", "properties": {}},
     },
+    {
+        "type": "function",
+        "name": "list_windows",
+        "description": "List visible open window titles on the user's Windows desktop.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "focus_window",
+        "description": "Bring a visible Windows application window to the front by partial title match.",
+        "parameters": {
+            "type": "object",
+            "properties": {"title": {"type": "string", "description": "Partial window title to focus"}},
+            "required": ["title"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "file_search",
+        "description": "Search filenames safely inside a user folder (Desktop, Documents, Downloads).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "directory": {"type": "string", "description": "Folder path on Windows"},
+                "query": {"type": "string", "description": "Filename text to search for"},
+            },
+            "required": ["directory", "query"],
+        },
+    },
 ]
 
 
@@ -584,6 +613,41 @@ class LivePCActionExecutor:
                 clip = self._last_clipboard_sim if (is_sandbox or not _IS_WIN) else win32_get_clipboard()
                 return {"ok": True, "tool": name, "clipboard": clip, "message": f"Clipboard: {clip[:120]}"}
 
+            if name == "list_windows":
+                if is_sandbox or not _IS_WIN:
+                    return {
+                        "ok": True,
+                        "simulated": True,
+                        "tool": name,
+                        "windows": ["Holi Live", "Microsoft Edge", "Notepad"],
+                        "message": "Simulated windows: Holi Live, Microsoft Edge, Notepad",
+                    }
+                wins = _list_windows_win32()
+                titles = [w["title"] for w in wins[:25]]
+                return {"ok": True, "tool": name, "windows": titles, "message": ", ".join(titles[:8]) or "No visible windows"}
+
+            if name == "focus_window":
+                title_q = str(args.get("title", "")).strip()
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": f"Simulated focusing window '{title_q}'"}
+                msg = _focus_window_win32(title_q)
+                return {"ok": msg.startswith("Focused"), "tool": name, "message": msg}
+
+            if name == "file_search":
+                directory = str(args.get("directory", "")).strip() or os.path.expanduser("~")
+                query = str(args.get("query", "")).strip()
+                if not query:
+                    return {"ok": False, "tool": name, "error": "Missing search query"}
+                hits, err = _safe_file_search(directory, query)
+                if err:
+                    return {"ok": False, "blocked": True, "tool": name, "error": err}
+                return {
+                    "ok": True,
+                    "tool": name,
+                    "matches": hits,
+                    "message": f"Found {len(hits)} file(s): " + (", ".join(hits[:4]) if hits else "none"),
+                }
+
             if name == "run_powershell":
                 cmd = str(args.get("command", "")).strip()
                 risk = classify_action_risk(ModalityLayer.CODE, "run_code", {"command": cmd})
@@ -710,8 +774,100 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
         if alias in low and any(v in low for v in ("खोलो", "ओपन", "open", "launch", "chalo", "चलाओ", "start")):
             return ("open_app", {"app_name": alias}, f"हाँ, {alias} खोल रहा हूँ।")
 
+    # List / focus windows
+    if any(k in low for k in ("खुली विंडो", "कौन सी विंडो", "list windows", "open windows")):
+        return ("list_windows", {}, "यह रहीं आपकी खुली हुई विंडो।")
+    m_focus = re.match(r"^(?:focus|switch to|फोकस)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m_focus:
+        title = m_focus.group(1).strip()
+        return ("focus_window", {"title": title}, f"'{title}' विंडो सामने ला रहा हूँ।")
+
     return (
         None,
         {},
         "अभी मैं बिना Gemini API Key वाले Quick Voice मोड में हूँ। पूरी लाइव बातचीत (Gemini Live जैसी) और स्मार्ट PC कंट्रोल के लिए ऊपर अपना Gemini API Key जोड़ें, या कहें: नया टैब खोलो, टैब बंद करो, लिंक कॉपी करो, पेस्ट करो, नोटपैड खोलो, यूट्यूब पर गाना चलाओ।",
     )
+
+
+_BLOCKED_PATH_PARTS = (
+    ".ssh",
+    ".gnupg",
+    "\\credentials",
+    "\\wallets",
+    "\\google\\chrome\\user data",
+    "\\microsoft\\edge\\user data",
+    "\\mozilla\\firefox\\profiles",
+    "\\windows\\system32\\config",
+    ".env",
+    "id_rsa",
+    "cookies",
+)
+
+
+def _list_windows_win32() -> list[dict[str, Any]]:
+    if not _IS_WIN:
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    results: list[dict[str, Any]] = []
+    EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if title:
+            results.append({"hwnd": int(hwnd), "title": title})
+        return True
+
+    user32.EnumWindows(EnumProc(_cb), 0)
+    return results[:50]
+
+
+def _focus_window_win32(title_query: str) -> str:
+    if not _IS_WIN:
+        return "focus_window is only supported on Windows."
+    q = title_query.strip().lower()
+    if not q:
+        return "Empty window title query."
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    for win in _list_windows_win32():
+        if q in win["title"].lower():
+            hwnd = win["hwnd"]
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            return f'Focused window "{win["title"]}"'
+    return f'No visible window matching "{title_query}"'
+
+
+def _safe_file_search(directory: str, query: str) -> tuple[list[str], str | None]:
+    from pathlib import Path
+
+    p = Path(os.path.expandvars(directory)).expanduser()
+    resolved_low = str(p.resolve()).lower()
+    if any(part in resolved_low for part in _BLOCKED_PATH_PARTS):
+        return ([], "Access to sensitive system/credential path is blocked.")
+    if not p.exists() or not p.is_dir():
+        return ([], f"Directory not found: {p}")
+    q = query.strip().lower()
+    hits: list[str] = []
+    for root, dirs, files in os.walk(p):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
+        for fname in files:
+            if q in fname.lower():
+                full = Path(root) / fname
+                if not any(part in str(full).lower() for part in _BLOCKED_PATH_PARTS):
+                    hits.append(str(full))
+                    if len(hits) >= 25:
+                        return (hits, None)
+    return (hits, None)
+

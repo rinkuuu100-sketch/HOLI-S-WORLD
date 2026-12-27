@@ -61,27 +61,27 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v2.0.0
+      - name: Publish GitHub Release v2.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: "Holi (होली) v2.0.0 — Live Voice + Full Windows x64 PC Control"
+          tag_name: v2.1.0
+          name: "Holi (होली) v2.1.0 — Official Gemini Live SDK + 20 Windows x64 Tools"
           body: |
-            ## Holi (होली) v2.0.0 — Gemini Live Voice + Full Windows 64-bit PC Control
+            ## Holi (होली) v2.1.0 — Upgraded with `One v0.3.1` Proven Architecture
 
-            अब होली से आप **Gemini Live की तरह लाइव बातचीत** कर सकते हैं और सिर्फ़ बोलकर अपना पूरा Windows PC कंट्रोल कर सकते हैं!
-
-            ### नए फीचर्स (v2.0.0):
-            - **Gemini Live 1 (`gemini-live-1`)** दो-तरफ़ा लाइव वॉइस (हिन्दी / Hinglish / English) + **Barge-in** (बीच में कभी भी बोलकर रोकें)
-            - **लाइव स्क्रीन विज़न (1 FPS):** होली आपकी Windows स्क्रीन देख सकती है और सही जगह क्लिक कर सकती है
-            - **17 असली PC कंट्रोल टूल्स:** नया टैब (`Ctrl+T`), टैब बंद (`Ctrl+W`), बंद टैब वापस (`Ctrl+Shift+T`), लिंक कॉपी (`Ctrl+L` + `Ctrl+C`), कॉपी/पेस्ट, यूनिकोड हिन्दी/इंग्लिश टाइपिंग, क्लिक/स्क्रॉल, ऐप्स खोलना, Google/YouTube सर्च, Window कंट्रोल, PowerShell
-            - **Quick Voice Mode:** बिना API key के भी तुरंत बोलकर बेसिक PC कंट्रोल!
+            ### v2.1.0 में बड़े अपग्रेड:
+            - **Official `google-genai >= 3.11.0` Live Interactions SDK (`v1beta`)** + Auto-Reconnect (`interaction.requires_reconnection`)
+            - **Gemini Live 1** (default, हिन्दी/Hinglish/English) + **Gemini Live Duplex 1** (Preview) मॉडल स्विचर
+            - **20 Studio Voices** (`Fola` default, `Sulafat`, `Aoede`, `Zephyr`, `Puck`, आदि)
+            - **Live Audio-Reactive Optical Orb** (आपकी आवाज़ और Holi के बोलने की RMS वॉल्यूम के साथ लाइव रिएक्ट करता है)
+            - **Word-by-Word Streaming Captions** (सही User / Model लेबल के साथ — `output.transcript.start` ट्रैकिंग फिक्स)
+            - **20 असली Windows PC कंट्रोल टूल्स:** `list_windows`, `focus_window`, सुरक्षित `file_search`, टैब कंट्रोल, लिंक कॉपी, कॉपी/पेस्ट, यूनिकोड हिन्दी/इंग्लिश टाइपिंग, क्लिक/स्क्रॉल, ऐप्स, Google/YouTube सर्च, PowerShell
 
             ### डाउनलोड फाइल्स (Windows 10/11 x64):
-            - **Holi-2.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-2.0.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
+            - **Holi-2.1.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-2.1.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
           files: |
-            desktop/release/Holi-2.0.0-x64.exe
-            desktop/release/Holi-Portable-2.0.0-x64.exe
+            desktop/release/Holi-2.1.0-x64.exe
+            desktop/release/Holi-Portable-2.1.0-x64.exe
           draft: false
           prerelease: false

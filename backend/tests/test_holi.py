@@ -132,6 +132,8 @@ def test_api_end_to_end() -> None:
                     ("नोटपैड खोलो", "open_app"),
                     ("यूट्यूब पर अरिजीत सिंह चलाओ", "search_web"),
                     ("टाइप करो नमस्ते दुनिया", "type_text"),
+                    ("खुली विंडो दिखाओ", "list_windows"),
+                    ("focus Notepad", "focus_window"),
                 ]:
                     resp = client.post(
                         "/api/live/command",
@@ -155,6 +157,18 @@ def test_api_end_to_end() -> None:
                 assert crit.status_code == 200
                 assert crit.json()["ok"] is False
                 assert crit.json()["blocked"] is True
+
+                # Sensitive path blocked in file_search
+                sblk = client.post(
+                    "/api/live/tool",
+                    json={
+                        "name": "file_search",
+                        "args": {"directory": "/home/user/.ssh", "query": "id_rsa"},
+                        "backend": ExecutionBackend.DRY_RUN_SANDBOX.value,
+                    },
+                )
+                assert sblk.status_code == 200
+                assert sblk.json()["blocked"] is True
         finally:
             app.state.holi.storage.close()
 
@@ -171,3 +185,9 @@ def test_gemini_live_payload_schema() -> None:
     assert payload["generation_config"]["speech_config"][0]["voice"] == "Fola"
     assert any(t.get("type") == "google_search" for t in payload["tools"])
     assert any(t.get("name") == "copy_current_url" for t in payload["tools"])
+    assert any(t.get("name") == "focus_window" for t in payload["tools"])
+
+    # Duplex 1 must NOT send thinking_level: "minimal"
+    dup = build_live_interaction_payload(voice="Fola", language="en-US", thinking_level="minimal", model="gemini-live-duplex-1")
+    assert dup["model"] == "gemini-live-duplex-1"
+    assert dup["generation_config"]["thinking_level"] == "low"
