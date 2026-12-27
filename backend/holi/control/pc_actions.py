@@ -1,0 +1,717 @@
+"""
+Full Windows 10/11 (64-bit / x64) PC Action Executor for Holi v2.0 Live Voice.
+
+Uses native Win32 ctypes (SetCursorPos, mouse_event, keybd_event, OpenClipboard/CF_UNICODETEXT)
+so clicking, hotkeys (Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+C, Ctrl+V, Alt+Tab, Win+D),
+Unicode/Hindi typing, scrolling, opening apps/URLs, and reading clipboard work
+out-of-the-box with ZERO extra native addon requirements.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import webbrowser
+from typing import Any
+
+from holi.control.code_runner import CodeRunner
+from holi.control.desktop_driver import DesktopDriver
+from holi.core.models import ExecutionBackend, ModalityLayer, RiskLevel
+from holi.core.safety import SafetyGate, classify_action_risk
+from holi.grounding.capture import capture_screen, enable_windows_dpi_awareness, norm_to_pixel
+
+_IS_WIN = sys.platform == "win32"
+
+# Windows Virtual-Key codes for zero-dependency native hotkeys
+_VK_MAP: dict[str, int] = {
+    "ctrl": 0x11,
+    "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "win": 0x5B,
+    "windows": 0x5B,
+    "super": 0x5B,
+    "enter": 0x0D,
+    "return": 0x0D,
+    "tab": 0x09,
+    "esc": 0x1B,
+    "escape": 0x1B,
+    "space": 0x20,
+    "backspace": 0x08,
+    "delete": 0x2E,
+    "del": 0x2E,
+    "home": 0x24,
+    "end": 0x23,
+    "pageup": 0x21,
+    "pgup": 0x21,
+    "pagedown": 0x22,
+    "pgdn": 0x22,
+    "up": 0x26,
+    "down": 0x28,
+    "left": 0x25,
+    "right": 0x27,
+    "volumeup": 0xAF,
+    "volumedown": 0xAE,
+    "volumemute": 0xAD,
+    "playpause": 0xB3,
+    "nexttrack": 0xB0,
+    "prevtrack": 0xB1,
+    **{f"f{i}": 0x6F + i for i in range(1, 13)},
+    **{chr(c): c for c in range(ord("A"), ord("Z") + 1)},
+    **{str(i): 0x30 + i for i in range(10)},
+}
+
+# Friendly Windows app aliases (English + Hindi)
+_APP_ALIASES: dict[str, str] = {
+    "notepad": "notepad.exe",
+    "नोटपैड": "notepad.exe",
+    "calculator": "calc.exe",
+    "calc": "calc.exe",
+    "कैलकुलेटर": "calc.exe",
+    "explorer": "explorer.exe",
+    "file explorer": "explorer.exe",
+    "files": "explorer.exe",
+    "फाइल एक्सप्लोरर": "explorer.exe",
+    "फ़ाइल एक्सप्लोरर": "explorer.exe",
+    "paint": "mspaint.exe",
+    "पेंट": "mspaint.exe",
+    "cmd": "cmd.exe",
+    "command prompt": "cmd.exe",
+    "powershell": "powershell.exe",
+    "terminal": "wt.exe",
+    "टर्मिनल": "wt.exe",
+    "task manager": "taskmgr.exe",
+    "टास्क मैनेजर": "taskmgr.exe",
+    "settings": "ms-settings:",
+    "सेटिंग्स": "ms-settings:",
+    "chrome": "chrome",
+    "google chrome": "chrome",
+    "क्रोम": "chrome",
+    "edge": "msedge",
+    "microsoft edge": "msedge",
+    "एज": "msedge",
+    "browser": "msedge",
+    "ब्राउज़र": "msedge",
+    "vscode": "code",
+    "vs code": "code",
+    "word": "winword",
+    "excel": "excel",
+    "powerpoint": "powerpnt",
+    "spotify": "spotify:",
+    "whatsapp": "whatsapp:",
+    "youtube": "https://www.youtube.com",
+    "यूट्यूब": "https://www.youtube.com",
+    "gmail": "https://mail.google.com",
+    "जीमेल": "https://mail.google.com",
+}
+
+
+def win32_set_clipboard(text: str) -> bool:
+    """Write Unicode text (supports Hindi/Devanagari/Emoji) to Windows clipboard via ctypes."""
+    if not _IS_WIN:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        user32.SetClipboardData.restype = wintypes.HANDLE
+
+        data = text.encode("utf-16-le") + b"\x00\x00"
+        if not user32.OpenClipboard(0):
+            return False
+        try:
+            user32.EmptyClipboard()
+            h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not h_mem:
+                return False
+            ptr = kernel32.GlobalLock(h_mem)
+            if not ptr:
+                return False
+            ctypes.memmove(ptr, data, len(data))
+            kernel32.GlobalUnlock(h_mem)
+            user32.SetClipboardData(CF_UNICODETEXT, h_mem)
+            return True
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return False
+
+
+def win32_get_clipboard() -> str:
+    """Read Unicode text from Windows clipboard via ctypes."""
+    if not _IS_WIN:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        CF_UNICODETEXT = 13
+        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.windll.user32
+        user32.GetClipboardData.argtypes = [wintypes.UINT]
+        user32.GetClipboardData.restype = wintypes.HANDLE
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+
+        if not user32.OpenClipboard(0):
+            return ""
+        try:
+            h_data = user32.GetClipboardData(CF_UNICODETEXT)
+            if not h_data:
+                return ""
+            ptr = kernel32.GlobalLock(h_data)
+            if not ptr:
+                return ""
+            try:
+                return ctypes.wstring_at(ptr)
+            finally:
+                kernel32.GlobalUnlock(h_data)
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return ""
+
+
+def win32_press_hotkey(keys_expr: str) -> bool:
+    """Press key combinations like 'ctrl+t', 'ctrl+shift+t', 'alt+tab', 'win+d' natively."""
+    if not _IS_WIN:
+        return False
+    import ctypes
+
+    KEYEVENTF_KEYUP = 0x0002
+    user32 = ctypes.windll.user32
+    parts = [p.strip().lower() for p in keys_expr.replace("-", "+").split("+") if p.strip()]
+    vks: list[int] = []
+    for p in parts:
+        vk = _VK_MAP.get(p) or (_VK_MAP.get(p.upper()) if len(p) == 1 else None)
+        if vk is None:
+            return False
+        vks.append(vk)
+
+    if not vks:
+        return False
+
+    for vk in vks:
+        user32.keybd_event(vk, 0, 0, 0)
+        time.sleep(0.015)
+    for vk in reversed(vks):
+        user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+        time.sleep(0.015)
+    return True
+
+
+def capture_jpeg_b64(max_width: int = 1024, quality: int = 62, allow_synthetic: bool = True) -> tuple[str, int, int, bool]:
+    """Capture desktop resized as compact JPEG base64 (safe for Live API video frames)."""
+    img, is_synth = capture_screen(allow_synthetic=allow_synthetic)
+    orig_w, orig_h = img.size
+    if orig_w > max_width:
+        scale = max_width / orig_w
+        img = img.resize((max_width, max(1, int(orig_h * scale))))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    # If streaming over WebRTC DataChannel (64 KiB SCTP cap), shrink gently if > 46 KiB
+    raw = buf.getvalue()
+    if len(raw) > 46_000:
+        img = img.resize((min(768, img.width), max(1, int(img.height * min(768, img.width) / img.width))))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=48, optimize=True)
+        raw = buf.getvalue()
+    return base64.b64encode(raw).decode("ascii"), orig_w, orig_h, is_synth
+
+
+# Tool declarations in Gemini Live Interactions API format
+LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": "open_url",
+        "description": "Open a website URL in a new browser tab on the user's Windows PC.",
+        "parameters": {
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "Full URL starting with https://"}},
+            "required": ["url"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "search_web",
+        "description": "Search Google or YouTube in a new browser tab on the user's Windows PC.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query text"},
+                "engine": {"type": "string", "enum": ["google", "youtube"], "description": "Search engine"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "open_app",
+        "description": "Open a Windows application (e.g., notepad, calculator, chrome, edge, explorer, settings, terminal, paint, task manager, vscode).",
+        "parameters": {
+            "type": "object",
+            "properties": {"app_name": {"type": "string", "description": "App name to launch"}},
+            "required": ["app_name"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "new_tab",
+        "description": "Open a new tab in the active browser (Ctrl+T).",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "close_tab",
+        "description": "Close the current tab in the active browser (Ctrl+W).",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "reopen_tab",
+        "description": "Reopen the last closed browser tab (Ctrl+Shift+T).",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "switch_tab",
+        "description": "Switch browser tabs (next, prev, or tab number 1-9).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "enum": ["next", "prev"]},
+                "tab_number": {"type": "integer", "description": "Optional 1..9 tab index"},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "copy_current_url",
+        "description": "Copy the current browser address bar link (Ctrl+L then Ctrl+C) and return it.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "copy_selection",
+        "description": "Copy currently selected text or item (Ctrl+C) and return clipboard contents.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "paste_text",
+        "description": "Paste text (or current clipboard if text omitted) using Ctrl+V. Supports Hindi and English.",
+        "parameters": {
+            "type": "object",
+            "properties": {"text": {"type": "string", "description": "Optional text to copy and paste"}},
+        },
+    },
+    {
+        "type": "function",
+        "name": "type_text",
+        "description": "Type any Hindi or English text into the currently focused field/app (via Unicode clipboard paste).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Exact text to type"},
+                "press_enter": {"type": "boolean", "description": "Press Enter after typing"},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "press_hotkey",
+        "description": "Press a keyboard shortcut or key on Windows, e.g. 'ctrl+s', 'ctrl+z', 'ctrl+a', 'alt+tab', 'win+d', 'enter', 'escape', 'f5', 'volumeup', 'volumedown', 'volumemute'.",
+        "parameters": {
+            "type": "object",
+            "properties": {"keys": {"type": "string", "description": "Key combination joined with '+'"}},
+            "required": ["keys"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "click_screen",
+        "description": "Click on the Windows screen using normalized coordinates (0 to 1000 for x and y).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "norm_x": {"type": "number", "description": "X coordinate from 0 (left) to 1000 (right)"},
+                "norm_y": {"type": "number", "description": "Y coordinate from 0 (top) to 1000 (bottom)"},
+                "button": {"type": "string", "enum": ["left", "right"]},
+                "double": {"type": "boolean"},
+            },
+            "required": ["norm_x", "norm_y"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "scroll_screen",
+        "description": "Scroll up or down on the current Windows screen.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "enum": ["down", "up"]},
+                "amount": {"type": "integer", "description": "Scroll clicks (default 4)"},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "window_control",
+        "description": "Control the active Windows window: minimize, maximize, close_window, switch_app, show_desktop.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["minimize", "maximize", "close_window", "switch_app", "show_desktop"],
+                }
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "run_powershell",
+        "description": "Run a safe PowerShell command on Windows 10/11 x64 and return its output. Destructive/critical commands are automatically blocked.",
+        "parameters": {
+            "type": "object",
+            "properties": {"command": {"type": "string", "description": "PowerShell command"}},
+            "required": ["command"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "get_clipboard",
+        "description": "Read and return the current text from the Windows clipboard.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+]
+
+
+class LivePCActionExecutor:
+    """Executes real-time Windows x64 actions requested by Gemini Live or voice parser."""
+
+    def __init__(self, driver: DesktopDriver, code_runner: CodeRunner, safety_gate: SafetyGate) -> None:
+        self.driver = driver
+        self.code_runner = code_runner
+        self.safety_gate = safety_gate
+        self._last_clipboard_sim = "https://example.com"
+        if _IS_WIN:
+            enable_windows_dpi_awareness()
+
+    async def execute_tool(
+        self,
+        name: str,
+        args: dict[str, Any] | None = None,
+        backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS,
+    ) -> dict[str, Any]:
+        args = args or {}
+        if self.safety_gate.is_killed():
+            return {"ok": False, "tool": name, "error": "Emergency STOP is active. Reset safety first."}
+
+        is_sandbox = backend == ExecutionBackend.DRY_RUN_SANDBOX
+
+        try:
+            if name == "open_url":
+                url = str(args.get("url", "")).strip()
+                if not url:
+                    return {"ok": False, "error": "Missing URL"}
+                if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+                    url = "https://" + url
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": f"Would open URL: {url}"}
+                webbrowser.open_new_tab(url)
+                return {"ok": True, "tool": name, "message": f"Opened {url} in browser"}
+
+            if name == "search_web":
+                query = str(args.get("query", "")).strip()
+                engine = str(args.get("engine", "google")).lower()
+                encoded = urllib.parse.quote_plus(query)
+                url = (
+                    f"https://www.youtube.com/results?search_query={encoded}"
+                    if engine == "youtube"
+                    else f"https://www.google.com/search?q={encoded}"
+                )
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "url": url, "message": f"Would search {engine}: {query}"}
+                webbrowser.open_new_tab(url)
+                return {"ok": True, "tool": name, "url": url, "message": f"Searched {engine} for '{query}'"}
+
+            if name == "open_app":
+                raw_name = str(args.get("app_name", "")).strip().lower()
+                target = _APP_ALIASES.get(raw_name, raw_name)
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": f"Would launch app: {target}"}
+                if target.startswith(("http://", "https://")):
+                    webbrowser.open_new_tab(target)
+                elif target.endswith(":") or target in {"chrome", "msedge", "code", "winword", "excel", "powerpnt"}:
+                    subprocess.Popen(
+                        ["powershell", "-NoProfile", "-Command", f"Start-Process '{target}'"],
+                        creationflags=0x08000000,  # CREATE_NO_WINDOW
+                    )
+                else:
+                    os.startfile(target)  # type: ignore[attr-defined]
+                return {"ok": True, "tool": name, "message": f"Launched {raw_name}"}
+
+            if name == "new_tab":
+                return await self._hotkey_action(name, "ctrl+t", is_sandbox, "Opened a new browser tab")
+
+            if name == "close_tab":
+                return await self._hotkey_action(name, "ctrl+w", is_sandbox, "Closed the current tab")
+
+            if name == "reopen_tab":
+                return await self._hotkey_action(name, "ctrl+shift+t", is_sandbox, "Reopened the last closed tab")
+
+            if name == "switch_tab":
+                tab_num = args.get("tab_number")
+                if tab_num and 1 <= int(tab_num) <= 9:
+                    return await self._hotkey_action(name, f"ctrl+{int(tab_num)}", is_sandbox, f"Switched to tab {int(tab_num)}")
+                direction = str(args.get("direction", "next")).lower()
+                combo = "ctrl+shift+tab" if direction == "prev" else "ctrl+tab"
+                return await self._hotkey_action(name, combo, is_sandbox, f"Switched to {direction} tab")
+
+            if name == "copy_current_url":
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "clipboard": self._last_clipboard_sim, "message": f"Simulated copying URL: {self._last_clipboard_sim}"}
+                win32_press_hotkey("ctrl+l")
+                time.sleep(0.12)
+                win32_press_hotkey("ctrl+c")
+                time.sleep(0.15)
+                clip = win32_get_clipboard()
+                return {"ok": True, "tool": name, "clipboard": clip, "message": f"Copied link: {clip[:120]}"}
+
+            if name == "copy_selection":
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "clipboard": self._last_clipboard_sim, "message": "Simulated Ctrl+C copy"}
+                win32_press_hotkey("ctrl+c")
+                time.sleep(0.15)
+                clip = win32_get_clipboard()
+                return {"ok": True, "tool": name, "clipboard": clip, "message": f"Copied selection ({len(clip)} chars)"}
+
+            if name == "paste_text":
+                text = args.get("text")
+                if text is not None and str(text) != "":
+                    if is_sandbox or not _IS_WIN:
+                        self._last_clipboard_sim = str(text)
+                        return {"ok": True, "simulated": True, "tool": name, "message": f"Simulated pasting: {str(text)[:80]}"}
+                    win32_set_clipboard(str(text))
+                    time.sleep(0.06)
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": "Simulated Ctrl+V paste"}
+                win32_press_hotkey("ctrl+v")
+                return {"ok": True, "tool": name, "message": "Pasted text (Ctrl+V)"}
+
+            if name == "type_text":
+                text = str(args.get("text", ""))
+                press_enter = bool(args.get("press_enter", False))
+                if is_sandbox or not _IS_WIN:
+                    self._last_clipboard_sim = text
+                    return {"ok": True, "simulated": True, "tool": name, "message": f"Simulated typing '{text[:80]}' (enter={press_enter})"}
+                win32_set_clipboard(text)
+                time.sleep(0.08)
+                win32_press_hotkey("ctrl+v")
+                if press_enter:
+                    time.sleep(0.06)
+                    win32_press_hotkey("enter")
+                return {"ok": True, "tool": name, "message": f"Typed '{text[:80]}'"}
+
+            if name == "press_hotkey":
+                keys = str(args.get("keys", "")).strip()
+                if not keys:
+                    return {"ok": False, "error": "Missing keys"}
+                return await self._hotkey_action(name, keys, is_sandbox, f"Pressed hotkey {keys}")
+
+            if name == "click_screen":
+                nx = float(args.get("norm_x", 500))
+                ny = float(args.get("norm_y", 500))
+                button = str(args.get("button", "left")).lower()
+                double = bool(args.get("double", False))
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": f"Simulated {button} click at norm ({nx:.0f}, {ny:.0f})"}
+                import ctypes
+
+                sw = ctypes.windll.user32.GetSystemMetrics(0)
+                sh = ctypes.windll.user32.GetSystemMetrics(1)
+                px, py = norm_to_pixel(nx, ny, sw, sh)
+                act = "right_click" if button == "right" else ("double_click" if double else "click")
+                res = await self.driver.execute(act, {"x": px, "y": py}, backend=ExecutionBackend.LOCAL_WINDOWS)
+                return {"ok": res.get("status") == "ok", "tool": name, "px": px, "py": py, "message": f"Clicked ({px}, {py}) [{act}]"}
+
+            if name == "scroll_screen":
+                direction = str(args.get("direction", "down")).lower()
+                amount = max(1, min(20, int(args.get("amount", 4))))
+                delta = -120 * amount if direction == "down" else 120 * amount
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": f"Simulated scroll {direction} ({amount})"}
+                res = await self.driver.execute("scroll", {"delta": delta}, backend=ExecutionBackend.LOCAL_WINDOWS)
+                return {"ok": res.get("status") == "ok", "tool": name, "message": f"Scrolled {direction} ({amount})"}
+
+            if name == "window_control":
+                act = str(args.get("action", "")).lower()
+                mapping = {
+                    "minimize": "win+down",
+                    "maximize": "win+up",
+                    "close_window": "alt+f4",
+                    "switch_app": "alt+tab",
+                    "show_desktop": "win+d",
+                }
+                combo = mapping.get(act)
+                if not combo:
+                    return {"ok": False, "error": f"Unknown window action: {act}"}
+                return await self._hotkey_action(name, combo, is_sandbox, f"Window action: {act} ({combo})")
+
+            if name == "get_clipboard":
+                clip = self._last_clipboard_sim if (is_sandbox or not _IS_WIN) else win32_get_clipboard()
+                return {"ok": True, "tool": name, "clipboard": clip, "message": f"Clipboard: {clip[:120]}"}
+
+            if name == "run_powershell":
+                cmd = str(args.get("command", "")).strip()
+                risk = classify_action_risk(ModalityLayer.CODE, "run_code", {"command": cmd})
+                if risk == RiskLevel.CRITICAL:
+                    return {
+                        "ok": False,
+                        "blocked": True,
+                        "tool": name,
+                        "risk_level": risk.value,
+                        "error": f"Blocked CRITICAL command for safety: {cmd}",
+                    }
+                res = await self.code_runner.execute(cmd, shell="powershell", backend=backend)
+                out = (res.get("stdout", "") or res.get("stderr", "")).strip()[:800]
+                return {"ok": res.get("status") != "error", "tool": name, "risk_level": risk.value, "output": out, "message": out[:180] or "PowerShell done"}
+
+            return {"ok": False, "tool": name, "error": f"Unknown PC tool: {name}"}
+        except Exception as exc:
+            return {"ok": False, "tool": name, "error": str(exc)}
+
+    async def _hotkey_action(self, tool_name: str, combo: str, is_sandbox: bool, msg: str) -> dict[str, Any]:
+        if is_sandbox or not _IS_WIN:
+            return {"ok": True, "simulated": True, "tool": tool_name, "hotkey": combo, "message": f"[Sandbox] {msg} ({combo})"}
+        ok = win32_press_hotkey(combo)
+        return {"ok": ok, "tool": tool_name, "hotkey": combo, "message": msg if ok else f"Failed hotkey {combo}"}
+
+
+def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], str]:
+    """
+    Fast local Hindi / Hinglish / English intent parser for instant voice commands
+    (used when running without a Gemini API key, or as an offline quick-command fallback).
+    Returns: (tool_name, args, spoken_hindi_reply)
+    """
+    raw = text.strip()
+    low = raw.lower()
+
+    # Copy URL / link
+    if any(k in low for k in ("लिंक कॉपी", "link copy", "copy link", "copy url", "url copy", "यूआरएल कॉपी")):
+        return ("copy_current_url", {}, "हाँ, मैंने मौजूदा टैब का लिंक कॉपी कर लिया है।")
+
+    # Reopen closed tab
+    if any(k in low for k in ("बंद टैब", "reopen tab", "restore tab", "टैब वापस")):
+        return ("reopen_tab", {}, "बंद किया हुआ टैब वापस खोल दिया है।")
+
+    # Close tab
+    if any(k in low for k in ("टैब बंद", "close tab", "tab band", "tab close")):
+        return ("close_tab", {}, "हाँ, टैब बंद कर दिया है।")
+
+    # New tab
+    if any(k in low for k in ("नया टैब", "new tab", "naya tab", "open tab", "टैब खोलो", "टैब ओपन")):
+        return ("new_tab", {}, "हाँ, नया टैब खोल दिया है।")
+
+    # Switch tab
+    if any(k in low for k in ("अगला टैब", "next tab", "agla tab")):
+        return ("switch_tab", {"direction": "next"}, "अगले टैब पर चला गया हूँ।")
+    if any(k in low for k in ("पिछला टैब", "previous tab", "prev tab", "pichla tab")):
+        return ("switch_tab", {"direction": "prev"}, "पिछले टैब पर चला गया हूँ।")
+
+    # Copy / Paste / Undo / Save / Refresh / Select all
+    if any(k in low for k in ("पेस्ट करो", "paste", "पेस्ट कर दो", "चिपकाओ")):
+        return ("paste_text", {}, "हाँ, पेस्ट कर दिया है।")
+    if any(k in low for k in ("कॉपी करो", "copy", "कॉपी कर लो")) and "लिंक" not in low:
+        return ("copy_selection", {}, "हाँ, कॉपी कर लिया है।")
+    if any(k in low for k in ("सेव करो", "save file", "save kar")):
+        return ("press_hotkey", {"keys": "ctrl+s"}, "फ़ाइल सेव कर दी है।")
+    if any(k in low for k in ("अंडू", "undo", "वापस करो")):
+        return ("press_hotkey", {"keys": "ctrl+z"}, "पिछला बदलाव वापस (Undo) कर दिया है।")
+    if any(k in low for k in ("रिफ्रेश", "refresh", "reload", "रीलोड")):
+        return ("press_hotkey", {"keys": "f5"}, "पेज रिफ्रेश कर दिया है।")
+    if any(k in low for k in ("सब सेलेक्ट", "select all")):
+        return ("press_hotkey", {"keys": "ctrl+a"}, "सब कुछ सेलेक्ट कर लिया है।")
+
+    # Scroll
+    if any(k in low for k in ("नीचे स्क्रॉल", "scroll down", "niche scroll", "नीचे जाओ")):
+        return ("scroll_screen", {"direction": "down", "amount": 5}, "नीचे स्क्रॉल कर दिया है।")
+    if any(k in low for k in ("ऊपर स्क्रॉल", "scroll up", "upar scroll", "ऊपर जाओ")):
+        return ("scroll_screen", {"direction": "up", "amount": 5}, "ऊपर स्क्रॉल कर दिया है।")
+
+    # Volume
+    if any(k in low for k in ("आवाज़ बढ़ाओ", "आवाज बढ़ाओ", "volume up", "louder")):
+        return ("press_hotkey", {"keys": "volumeup"}, "वॉल्यूम बढ़ा दिया है।")
+    if any(k in low for k in ("आवाज़ कम", "आवाज कम", "volume down", "quieter")):
+        return ("press_hotkey", {"keys": "volumedown"}, "वॉल्यूम कम कर दिया है।")
+    if any(k in low for k in ("म्यूट", "mute")):
+        return ("press_hotkey", {"keys": "volumemute"}, "आवाज़ म्यूट/अनम्यूट कर दी है।")
+
+    # Window actions
+    if any(k in low for k in ("डेस्कटॉप दिखाओ", "show desktop", "sab minimize", "minimize all")):
+        return ("window_control", {"action": "show_desktop"}, "डेस्कटॉप दिखा दिया है।")
+    if any(k in low for k in ("ऐप बदलो", "switch app", "window switch", "alt tab")):
+        return ("window_control", {"action": "switch_app"}, "ऐप स्विच कर दिया है।")
+    if any(k in low for k in ("विंडो बड़ा", "maximize")):
+        return ("window_control", {"action": "maximize"}, "विंडो बड़ी कर दी है।")
+    if any(k in low for k in ("विंडो छोटा", "minimize")):
+        return ("window_control", {"action": "minimize"}, "विंडो छोटी कर दी है।")
+
+    # Type text: "टाइप करो <text>" or "लिखो <text>" or "type <text>"
+    m_type = re.match(r"^(?:टाइप\s*करो|लिखो|type\s+text|type)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m_type:
+        content = m_type.group(1).strip()
+        return ("type_text", {"text": content}, f"मैंने '{content}' टाइप कर दिया है।")
+
+    # YouTube search
+    m_yt = re.search(r"(?:यूट्यूब\s*पर|youtube\s+(?:par|pe|on)?)\s*(.+?)\s*(?:चलाओ|सर्च\s*करो|खोजो|search|play)?$", raw, flags=re.IGNORECASE)
+    if m_yt and m_yt.group(1).strip() and any(w in low for w in ("youtube", "यूट्यूब")):
+        q = m_yt.group(1).strip()
+        if q.lower() not in {"खोलो", "open", "chalo"}:
+            return ("search_web", {"query": q, "engine": "youtube"}, f"यूट्यूब पर '{q}' खोज रहा हूँ।")
+
+    # Google search
+    m_g = re.search(r"(?:गूगल\s*पर|google\s+(?:par|pe|search)?)\s*(.+?)\s*(?:सर्च\s*करो|खोजो|search)?$", raw, flags=re.IGNORECASE)
+    if m_g and m_g.group(1).strip() and any(w in low for w in ("google", "गूगल")):
+        q = m_g.group(1).strip()
+        if q.lower() not in {"खोलो", "open"}:
+            return ("search_web", {"query": q, "engine": "google"}, f"गूगल पर '{q}' सर्च कर दिया है।")
+
+    # Open URL
+    m_url = re.search(r"(https?://[^\s]+)", raw)
+    if m_url:
+        url = m_url.group(1)
+        return ("open_url", {"url": url}, f"हाँ, {url} खोल दिया है।")
+
+    # Open app ("notepad खोलो" / "open chrome" / etc.)
+    for alias in sorted(_APP_ALIASES.keys(), key=len, reverse=True):
+        if alias in low and any(v in low for v in ("खोलो", "ओपन", "open", "launch", "chalo", "चलाओ", "start")):
+            return ("open_app", {"app_name": alias}, f"हाँ, {alias} खोल रहा हूँ।")
+
+    return (
+        None,
+        {},
+        "अभी मैं बिना Gemini API Key वाले Quick Voice मोड में हूँ। पूरी लाइव बातचीत (Gemini Live जैसी) और स्मार्ट PC कंट्रोल के लिए ऊपर अपना Gemini API Key जोड़ें, या कहें: नया टैब खोलो, टैब बंद करो, लिंक कॉपी करो, पेस्ट करो, नोटपैड खोलो, यूट्यूब पर गाना चलाओ।",
+    )

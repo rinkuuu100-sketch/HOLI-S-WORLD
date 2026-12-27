@@ -61,21 +61,27 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.0.0
+      - name: Publish GitHub Release v2.0.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "Holi (होली) v1.0.0 — Windows 10/11 (64-bit / x64)"
+          tag_name: v2.0.0
+          name: "Holi (होली) v2.0.0 — Live Voice + Full Windows x64 PC Control"
           body: |
-            ## Holi (होली) v1.0.0 — Unified Windows 64-bit Computer-Use Agent OS
+            ## Holi (होली) v2.0.0 — Gemini Live Voice + Full Windows 64-bit PC Control
 
-            14 ओपन-सोर्स computer-use प्रोजेक्ट्स के सबसे बेहतरीन आर्किटेक्चर को मिलाकर बनाया गया स्मूथ Windows 10/11 (64-bit / x64) सॉफ्टवेयर।
+            अब होली से आप **Gemini Live की तरह लाइव बातचीत** कर सकते हैं और सिर्फ़ बोलकर अपना पूरा Windows PC कंट्रोल कर सकते हैं!
+
+            ### नए फीचर्स (v2.0.0):
+            - **Gemini Live 1 (`gemini-live-1`)** दो-तरफ़ा लाइव वॉइस (हिन्दी / Hinglish / English) + **Barge-in** (बीच में कभी भी बोलकर रोकें)
+            - **लाइव स्क्रीन विज़न (1 FPS):** होली आपकी Windows स्क्रीन देख सकती है और सही जगह क्लिक कर सकती है
+            - **17 असली PC कंट्रोल टूल्स:** नया टैब (`Ctrl+T`), टैब बंद (`Ctrl+W`), बंद टैब वापस (`Ctrl+Shift+T`), लिंक कॉपी (`Ctrl+L` + `Ctrl+C`), कॉपी/पेस्ट, यूनिकोड हिन्दी/इंग्लिश टाइपिंग, क्लिक/स्क्रॉल, ऐप्स खोलना, Google/YouTube सर्च, Window कंट्रोल, PowerShell
+            - **Quick Voice Mode:** बिना API key के भी तुरंत बोलकर बेसिक PC कंट्रोल!
 
             ### डाउनलोड फाइल्स (Windows 10/11 x64):
-            - **Holi-1.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-1.0.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
+            - **Holi-2.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-2.0.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
           files: |
-            desktop/release/Holi-1.0.0-x64.exe
-            desktop/release/Holi-Portable-1.0.0-x64.exe
+            desktop/release/Holi-2.0.0-x64.exe
+            desktop/release/Holi-Portable-2.0.0-x64.exe
           draft: false
           prerelease: false

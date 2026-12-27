@@ -22,11 +22,45 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export function liveWsUrl(params: { voice: string; language: string; backend: string; screen: boolean }): string {
+  const qs = new URLSearchParams({
+    voice: params.voice,
+    language: params.language,
+    backend: params.backend,
+    screen: params.screen ? "1" : "0",
+  }).toString();
+  const base =
+    typeof window !== "undefined" && window.location.protocol === "file:"
+      ? "ws://127.0.0.1:8765"
+      : `${typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:"}//${
+          typeof window !== "undefined" ? window.location.host : "127.0.0.1:8765"
+        }`;
+  return `${base}/api/live/ws?${qs}`;
+}
+
 export const api = {
   status: () => request<import("../types/holi").SystemStatus>("/api/status"),
   getSettings: () => request<Record<string, any>>("/api/settings"),
   updateSettings: (patch: Record<string, any>) =>
     request<Record<string, any>>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+
+  liveConfig: () =>
+    request<{
+      gemini_live_ready: boolean;
+      model: string;
+      default_voice: string;
+      voices: string[];
+      languages: Array<{ code: string; label: string }>;
+      tools: string[];
+      tool_count: number;
+    }>("/api/live/config"),
+  liveCommand: (payload: { text: string; backend: string }) =>
+    request<{ matched: boolean; tool: string | null; args?: Record<string, any>; reply: string; result: any }>(
+      "/api/live/command",
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  liveTool: (payload: { name: string; args?: Record<string, any>; backend: string }) =>
+    request<any>("/api/live/tool", { method: "POST", body: JSON.stringify(payload) }),
 
   listRuns: () => request<import("../types/holi").RunState[]>("/api/runs"),
   createRun: (payload: {

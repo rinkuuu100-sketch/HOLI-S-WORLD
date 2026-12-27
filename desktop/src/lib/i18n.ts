@@ -6,6 +6,7 @@ export const copy = {
     emergencyStop: "रोकें (STOP)",
     resetSafety: "सुरक्षा रीसेट करें",
     nav: {
+      live: "लाइव बात करें (Live)",
       studio: "एजेंट स्टूडियो",
       grounding: "स्क्रीन ग्राउंडिंग",
       workflows: "वर्कफ़्लो और बेंचमार्क",
@@ -34,6 +35,7 @@ export const copy = {
     emergencyStop: "STOP",
     resetSafety: "Reset Safety",
     nav: {
+      live: "Live Talk",
       studio: "Agent Studio",
       grounding: "Screen Grounding",
       workflows: "Workflows & Eval",

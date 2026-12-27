@@ -31,6 +31,17 @@ from holi.core.storage import HoliStorage
 from holi.grounding.capture import b64_to_image
 from holi.grounding.som_parser import OmniSetOfMarkParser
 from holi.grounding.windows_uia import WindowsUIAInspector
+from holi.control.pc_actions import (
+    LIVE_PC_TOOL_DECLARATIONS,
+    LivePCActionExecutor,
+    parse_direct_voice_command,
+)
+from holi.live.session import (
+    DEFAULT_LIVE_MODEL,
+    DEFAULT_VOICE,
+    LiveVoiceBridge,
+    create_live_interaction,
+)
 from holi.mcp.server import build_mcp_manifest
 from holi.workflows.engine import OfflineEvaluator, WorkflowReplayer, compile_run_to_workflow
 
@@ -83,6 +94,23 @@ class CreateMemoryRequest(BaseModel):
     playbook: str
 
 
+class LiveCommandRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000)
+    backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
+
+
+class LiveToolRequest(BaseModel):
+    name: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
+
+
+class LiveSessionRequest(BaseModel):
+    voice: str = DEFAULT_VOICE
+    language: str = "hi-IN"
+    thinking_level: str = "low"
+
+
 class HoliAppContext:
     def __init__(self, data_dir: Path | None = None) -> None:
         self.config_store = ConfigStore(data_dir=data_dir)
@@ -102,6 +130,8 @@ class HoliAppContext:
         self.code_runner = CodeRunner()
         self.browser = BrowserAgentEngine()
         self.sandbox = ExecutionSandboxManager(cfg)
+        self.pc_executor = LivePCActionExecutor(self.driver, self.code_runner, self.safety_gate)
+        self.live_bridge = LiveVoiceBridge(self.pc_executor)
         self.replayer = WorkflowReplayer(self.storage, self.parser, self.driver, self.code_runner, self.browser)
         self.evaluator = OfflineEvaluator(self.storage, self.parser, self.browser)
         self.orchestrator = HoliOrchestrator(
@@ -329,6 +359,102 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/mcp/tools")
     async def mcp_tools() -> dict[str, Any]:
         return build_mcp_manifest(ctx.storage)
+
+    # Live Voice + Real Windows PC Control (Gemini Live 1 + Instant Hindi/English Parser)
+    def _resolve_gemini_key() -> str:
+        p = ctx.config_store.config.providers
+        if p.cloud_provider == "gemini" and p.cloud_api_key.strip():
+            return p.cloud_api_key.strip()
+        import os
+
+        return os.environ.get("GEMINI_API_KEY", "").strip()
+
+    @app.get("/api/live/config")
+    async def live_config() -> dict[str, Any]:
+        key = _resolve_gemini_key()
+        return {
+            "gemini_live_ready": bool(key),
+            "model": DEFAULT_LIVE_MODEL,
+            "default_voice": DEFAULT_VOICE,
+            "voices": ["Fola", "Aoede", "Puck", "Charon", "Kore", "Fenrir"],
+            "languages": [
+                {"code": "hi-IN", "label": "हिन्दी / Hinglish (India)"},
+                {"code": "en-IN", "label": "English (India)"},
+                {"code": "en-US", "label": "English (US)"},
+            ],
+            "tools": [t["name"] for t in LIVE_PC_TOOL_DECLARATIONS],
+            "tool_count": len(LIVE_PC_TOOL_DECLARATIONS),
+        }
+
+    @app.post("/api/live/session")
+    async def live_create_session(req: LiveSessionRequest) -> dict[str, Any]:
+        key = _resolve_gemini_key()
+        if not key:
+            raise HTTPException(
+                status_code=400,
+                detail="Gemini API key not set. Add it under Settings (or the Live tab) to start Gemini Live 1 voice.",
+            )
+        try:
+            return await create_live_interaction(
+                api_key=key,
+                voice=req.voice,
+                language=req.language,
+                thinking_level=req.thinking_level,
+                mint_auth_token=True,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Gemini Live API error: {exc}")
+
+    @app.post("/api/live/tool")
+    async def live_run_tool(req: LiveToolRequest) -> dict[str, Any]:
+        res = await ctx.pc_executor.execute_tool(req.name, req.args, backend=req.backend)
+        await ctx.event_bus.emit("live_action", {"name": req.name, "args": req.args, "result": res})
+        return res
+
+    @app.post("/api/live/command")
+    async def live_quick_command(req: LiveCommandRequest) -> dict[str, Any]:
+        tool_name, args, reply = parse_direct_voice_command(req.text)
+        if tool_name is None:
+            return {
+                "matched": False,
+                "tool": None,
+                "reply": reply,
+                "result": None,
+            }
+        res = await ctx.pc_executor.execute_tool(tool_name, args, backend=req.backend)
+        await ctx.event_bus.emit("live_action", {"name": tool_name, "args": args, "result": res})
+        final_reply = reply if res.get("ok", False) else f"माफ़ करना, यह काम नहीं हो पाया: {res.get('error', 'unknown error')}"
+        if tool_name == "copy_current_url" and res.get("clipboard"):
+            final_reply = f"हाँ, लिंक कॉपी कर लिया है: {str(res['clipboard'])[:80]}"
+        return {
+            "matched": True,
+            "tool": tool_name,
+            "args": args,
+            "reply": final_reply,
+            "result": res,
+        }
+
+    @app.websocket("/api/live/ws")
+    async def live_voice_ws(websocket: WebSocket) -> None:
+        await websocket.accept()
+        qp = websocket.query_params
+        voice = qp.get("voice", DEFAULT_VOICE)
+        language = qp.get("language", "hi-IN")
+        raw_backend = qp.get("backend", ExecutionBackend.LOCAL_WINDOWS.value)
+        share_screen = qp.get("screen", "0") in {"1", "true", "yes"}
+        try:
+            backend = ExecutionBackend(raw_backend)
+        except ValueError:
+            backend = ExecutionBackend.LOCAL_WINDOWS
+        key = _resolve_gemini_key()
+        await ctx.live_bridge.handle_client_ws(
+            client_ws=websocket,
+            api_key=key,
+            voice=voice,
+            language=language,
+            backend=backend,
+            share_screen=share_screen,
+        )
 
     # WebSocket Event Stream
     @app.websocket("/api/ws")

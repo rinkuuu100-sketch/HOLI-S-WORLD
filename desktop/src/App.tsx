@@ -5,6 +5,7 @@ import {
   Eye,
   Globe,
   Languages,
+  Mic,
   OctagonX,
   Plug,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
 import { api, wsUrl } from "./lib/api";
 import { copy, type Lang } from "./lib/i18n";
 import { Badge, riskTone } from "./components/Badge";
+import { LiveView } from "./views/LiveView";
 import { StudioView } from "./views/StudioView";
 import { GroundingView } from "./views/GroundingView";
 import { WorkflowsView } from "./views/WorkflowsView";
@@ -33,11 +35,11 @@ import type {
   SystemStatus,
 } from "./types/holi";
 
-type TabId = "studio" | "grounding" | "workflows" | "code" | "browser" | "memory" | "mcp" | "settings";
+type TabId = "live" | "studio" | "grounding" | "workflows" | "code" | "browser" | "memory" | "mcp" | "settings";
 
 export default function App() {
   const [lang, setLang] = useState<Lang>("hi");
-  const [tab, setTab] = useState<TabId>("studio");
+  const [tab, setTab] = useState<TabId>("live");
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [settings, setSettings] = useState<Record<string, any> | null>(null);
   const [runs, setRuns] = useState<RunState[]>([]);
@@ -181,6 +183,7 @@ export default function App() {
   };
 
   const navItems: Array<{ id: TabId; label: string; icon: React.FC<{ className?: string }> }> = [
+    { id: "live", label: t.nav.live, icon: Mic },
     { id: "studio", label: t.nav.studio, icon: Sparkles },
     { id: "grounding", label: t.nav.grounding, icon: Eye },
     { id: "workflows", label: t.nav.workflows, icon: Workflow },
@@ -304,6 +307,15 @@ export default function App() {
 
         {/* Scrollable View */}
         <main className="flex-1 overflow-y-auto p-6">
+          {tab === "live" && (
+            <LiveView
+              lang={lang}
+              onConfigChanged={() => {
+                api.status().then(setStatus).catch(() => {});
+                api.getSettings().then(setSettings).catch(() => {});
+              }}
+            />
+          )}
           {tab === "studio" && (
             <StudioView
               lang={lang}

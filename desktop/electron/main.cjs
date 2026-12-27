@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain } = require("electron");
+const { app, BrowserWindow, globalShortcut, ipcMain, session } = require("electron");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -66,6 +66,14 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    if (permission === "media" || permission === "audioCapture" || permission === "clipboard-read") {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
   startBackendIfBundled();
   if (app.isPackaged) {
     await waitForBackend(12000);

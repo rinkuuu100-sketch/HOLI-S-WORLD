@@ -117,5 +117,57 @@ def test_api_end_to_end() -> None:
                 assert "holi_parse_screen" in tool_names
                 assert "holi_run_code" in tool_names
                 assert "holi_browser_inspect" in tool_names
+
+                # Live Voice config & Quick Commands (v2.0)
+                lcfg = client.get("/api/live/config")
+                assert lcfg.status_code == 200
+                assert lcfg.json()["model"] == "gemini-live-1"
+                assert lcfg.json()["tool_count"] >= 15
+
+                for phrase, expected_tool in [
+                    ("नया टैब खोलो", "new_tab"),
+                    ("टैब बंद करो", "close_tab"),
+                    ("लिंक कॉपी करो", "copy_current_url"),
+                    ("पेस्ट करो", "paste_text"),
+                    ("नोटपैड खोलो", "open_app"),
+                    ("यूट्यूब पर अरिजीत सिंह चलाओ", "search_web"),
+                    ("टाइप करो नमस्ते दुनिया", "type_text"),
+                ]:
+                    resp = client.post(
+                        "/api/live/command",
+                        json={"text": phrase, "backend": ExecutionBackend.DRY_RUN_SANDBOX.value},
+                    )
+                    assert resp.status_code == 200
+                    body = resp.json()
+                    assert body["matched"] is True, f"Failed to match: {phrase}"
+                    assert body["tool"] == expected_tool, f"Expected {expected_tool} for '{phrase}', got {body['tool']}"
+                    assert body["result"]["ok"] is True
+
+                # Direct critical command blocked by safety guard in run_powershell
+                crit = client.post(
+                    "/api/live/tool",
+                    json={
+                        "name": "run_powershell",
+                        "args": {"command": "Remove-Item C:\\Windows\\System32 -Recurse"},
+                        "backend": ExecutionBackend.DRY_RUN_SANDBOX.value,
+                    },
+                )
+                assert crit.status_code == 200
+                assert crit.json()["ok"] is False
+                assert crit.json()["blocked"] is True
         finally:
             app.state.holi.storage.close()
+
+
+def test_gemini_live_payload_schema() -> None:
+    from holi.live.session import build_live_interaction_payload
+
+    payload = build_live_interaction_payload(voice="Fola", language="hi-IN", thinking_level="LOW")
+    assert payload["model"] == "gemini-live-1"
+    assert payload["store"] is False
+    # Live Interactions requires lowercase thinking_level and array speech_config
+    assert payload["generation_config"]["thinking_level"] == "low"
+    assert isinstance(payload["generation_config"]["speech_config"], list)
+    assert payload["generation_config"]["speech_config"][0]["voice"] == "Fola"
+    assert any(t.get("type") == "google_search" for t in payload["tools"])
+    assert any(t.get("name") == "copy_current_url" for t in payload["tools"])
