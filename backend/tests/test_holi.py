@@ -54,65 +54,68 @@ def test_coordinate_mapping_and_receipt_hash() -> None:
 def test_api_end_to_end() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(data_dir=Path(tmp))
-        with TestClient(app) as client:
-            # Status
-            st = client.get("/api/status")
-            assert st.status_code == 200
-            data = st.json()
-            assert data["target_platform"] == "windows-x64"
-            assert data["sources_synthesized"] == 14
+        try:
+            with TestClient(app) as client:
+                # Status
+                st = client.get("/api/status")
+                assert st.status_code == 200
+                data = st.json()
+                assert data["target_platform"] == "windows-x64"
+                assert data["sources_synthesized"] == 14
 
-            # SoM + UIA Screen Grounding
-            parsed = client.post("/api/grounding/parse", json={"prefer_synthetic": True, "include_uia": True})
-            assert parsed.status_code == 200
-            pjson = parsed.json()
-            assert len(pjson["elements"]) >= 6
-            assert pjson["annotated_image_b64"]
+                # SoM + UIA Screen Grounding
+                parsed = client.post("/api/grounding/parse", json={"prefer_synthetic": True, "include_uia": True})
+                assert parsed.status_code == 200
+                pjson = parsed.json()
+                assert len(pjson["elements"]) >= 6
+                assert pjson["annotated_image_b64"]
 
-            # Browser DOM Indexing
-            dom = client.post(
-                "/api/browser/inspect",
-                json={"url": "https://example.com", "backend": ExecutionBackend.DRY_RUN_SANDBOX.value},
-            )
-            assert dom.status_code == 200
-            assert len(dom.json()["elements"]) >= 4
+                # Browser DOM Indexing
+                dom = client.post(
+                    "/api/browser/inspect",
+                    json={"url": "https://example.com", "backend": ExecutionBackend.DRY_RUN_SANDBOX.value},
+                )
+                assert dom.status_code == 200
+                assert len(dom.json()["elements"]) >= 4
 
-            # Code Runner (Sandbox dry-run)
-            code = client.post(
-                "/api/code/exec",
-                json={
-                    "command": "Get-Process | Select-Object -First 3",
-                    "shell": "powershell",
-                    "backend": ExecutionBackend.DRY_RUN_SANDBOX.value,
-                },
-            )
-            assert code.status_code == 200
-            assert code.json()["risk_level"] == "low"
-            assert code.json()["status"] == "simulated"
+                # Code Runner (Sandbox dry-run)
+                code = client.post(
+                    "/api/code/exec",
+                    json={
+                        "command": "Get-Process | Select-Object -First 3",
+                        "shell": "powershell",
+                        "backend": ExecutionBackend.DRY_RUN_SANDBOX.value,
+                    },
+                )
+                assert code.status_code == 200
+                assert code.json()["risk_level"] == "low"
+                assert code.json()["status"] == "simulated"
 
-            # Workflows & zero-LLM replay with SHA-256 receipts
-            wfs = client.get("/api/workflows").json()
-            assert len(wfs) >= 1
-            replay = client.post(
-                f"/api/workflows/{wfs[0]['id']}/replay",
-                json={"backend": ExecutionBackend.DRY_RUN_SANDBOX.value},
-            )
-            assert replay.status_code == 200
-            rjson = replay.json()
-            assert rjson["llm_calls"] == 0
-            assert len(rjson["receipts"]) >= 1
+                # Workflows & zero-LLM replay with SHA-256 receipts
+                wfs = client.get("/api/workflows").json()
+                assert len(wfs) >= 1
+                replay = client.post(
+                    f"/api/workflows/{wfs[0]['id']}/replay",
+                    json={"backend": ExecutionBackend.DRY_RUN_SANDBOX.value},
+                )
+                assert replay.status_code == 200
+                rjson = replay.json()
+                assert rjson["llm_calls"] == 0
+                assert len(rjson["receipts"]) >= 1
 
-            # Offline CoreBench Evaluator (OpenCUA style)
-            ev = client.post("/api/eval/run")
-            assert ev.status_code == 200
-            evjson = ev.json()
-            assert evjson["passed_tasks"] == evjson["total_tasks"]
-            assert evjson["action_accuracy"] == 100.0
+                # Offline CoreBench Evaluator (OpenCUA style)
+                ev = client.post("/api/eval/run")
+                assert ev.status_code == 200
+                evjson = ev.json()
+                assert evjson["passed_tasks"] == evjson["total_tasks"]
+                assert evjson["action_accuracy"] == 100.0
 
-            # MCP Tool Manifest
-            mcp = client.get("/api/mcp/tools")
-            assert mcp.status_code == 200
-            tool_names = {t["name"] for t in mcp.json()["tools"]}
-            assert "holi_parse_screen" in tool_names
-            assert "holi_run_code" in tool_names
-            assert "holi_browser_inspect" in tool_names
+                # MCP Tool Manifest
+                mcp = client.get("/api/mcp/tools")
+                assert mcp.status_code == 200
+                tool_names = {t["name"] for t in mcp.json()["tools"]}
+                assert "holi_parse_screen" in tool_names
+                assert "holi_run_code" in tool_names
+                assert "holi_browser_inspect" in tool_names
+        finally:
+            app.state.holi.storage.close()

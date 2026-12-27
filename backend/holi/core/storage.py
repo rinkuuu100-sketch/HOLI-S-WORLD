@@ -30,6 +30,13 @@ class HoliStorage:
         self._init_schema()
         self._seed_defaults()
 
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+
     def _init_schema(self) -> None:
         with self._lock:
             cur = self._conn.cursor()
