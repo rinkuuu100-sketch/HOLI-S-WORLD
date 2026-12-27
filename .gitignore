@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+*.spec.bak
+.pytest_cache/
+
+# Node / Electron
+node_modules/
+desktop/dist/
+desktop/release/
+desktop/out/
+bridges/nut-bridge/dist/
+
+# Holi runtime data
+.holi_data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+.env.local
+
+# OS / IDE
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/

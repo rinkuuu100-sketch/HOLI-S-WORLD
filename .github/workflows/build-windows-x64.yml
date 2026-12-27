@@ -1,0 +1,81 @@
+name: Build Holi Windows x64 Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+
+      - name: Install Python dependencies & test backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend\requirements.txt pyinstaller pytest
+          pytest backend\tests\test_holi.py -v
+
+      - name: Bundle Python backend (holi-backend.exe x64)
+        run: |
+          pyinstaller --noconfirm --clean --distpath backend\dist --workpath backend\build packaging\holi-backend.spec
+          Test-Path backend\dist\holi-backend\holi-backend.exe
+
+      - name: Setup Node.js 22 (x64)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          architecture: "x64"
+
+      - name: Build React UI & Package Electron Windows x64 (.exe)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm install --no-audit --no-fund
+          npx tsc --noEmit
+          npm run build
+          npx electron-builder --win --x64 --publish never
+          Get-ChildItem release\*.exe
+
+      - name: Upload Windows x64 Installers as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Holi-Windows-x64
+          path: desktop/release/*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release v1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "Holi (होली) v1.0.0 — Windows 10/11 (64-bit / x64)"
+          body: |
+            ## Holi (होली) v1.0.0 — Unified Windows 64-bit Computer-Use Agent OS
+
+            14 ओपन-सोर्स computer-use प्रोजेक्ट्स के सबसे बेहतरीन आर्किटेक्चर को मिलाकर बनाया गया स्मूथ Windows 10/11 (64-bit / x64) सॉफ्टवेयर।
+
+            ### डाउनलोड फाइल्स (Windows 10/11 x64):
+            - **Holi-1.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-1.0.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
+          files: |
+            desktop/release/Holi-1.0.0-x64.exe
+            desktop/release/Holi-Portable-1.0.0-x64.exe
+          draft: false
+          prerelease: false

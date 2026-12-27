@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #0b0d14;
+    color: #f1f5f9;
+  }
+}
+
+/* Subtle Holi prism ambient border & scrollbar */
+.holi-gradient-text {
+  background: linear-gradient(95deg, #ff7a18 0%, #ec4899 42%, #8b5cf6 70%, #06b6d4 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.holi-gradient-bg {
+  background: linear-gradient(110deg, #ff7a18 0%, #ec4899 50%, #06b6d4 100%);
+}
+
+.glass-panel {
+  background: rgba(18, 22, 34, 0.78);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 72, 153, 0.45);
+}

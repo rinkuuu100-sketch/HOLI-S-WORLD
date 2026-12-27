@@ -1,0 +1,33 @@
+appId: com.holi.computeruse
+productName: Holi
+copyright: Copyright © 2026 Holi Open-Source Contributors (Apache-2.0)
+directories:
+  output: release
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+extraResources:
+  - from: ../backend/dist/holi-backend
+    to: backend
+    filter:
+      - "**/*"
+win:
+  forceCodeSigning: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${arch}.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Holi (होली)
+portable:
+  artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
