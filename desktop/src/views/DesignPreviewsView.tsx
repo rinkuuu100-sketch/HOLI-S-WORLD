@@ -139,7 +139,7 @@ function LiveThemePreview({ id, activeVoice, onToggleVoice }: { id: DesignId; ac
               ))}
             </div>
             <p className="mt-2 text-center text-[10px] text-slate-300">
-              {activeVoice ? "सुन रहा हूँ..." : "Tap ring to speak"}
+              {activeVoice ? "सुन रही हूँ..." : "Tap ring to speak"}
             </p>
           </div>
         </div>
@@ -309,7 +309,7 @@ function LiveThemePreview({ id, activeVoice, onToggleVoice }: { id: DesignId; ac
             <span className="sr-only">Toggle voice orb</span>
           </button>
           <span className="mt-2 text-[10px] text-[#6B6A65]">
-            {activeVoice ? "सुन रहा हूँ · Live" : "बोलने के लिए टैप करें"}
+            {activeVoice ? "सुन रही हूँ · Live" : "बोलने के लिए टैप करें"}
           </span>
         </div>
         <div className="col-span-6 flex flex-col justify-between border-l border-[#E2DFD7] pl-3">

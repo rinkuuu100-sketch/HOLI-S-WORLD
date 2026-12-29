@@ -50,6 +50,7 @@ interface Props {
     micActive: boolean;
     captionsEnabled: boolean;
     captionText: string;
+    errorText?: string;
   }) => void;
   onSendLipSync?: (payload: {
     active?: boolean;
@@ -61,17 +62,19 @@ interface Props {
     pace?: number;
     boundaryChar?: number;
     rms?: number;
+    micLevel?: number;
     low?: number;
     mid?: number;
     high?: number;
+    errorText?: string;
   }) => void;
 }
 
 const DEMO_SEQUENCE: Array<{ state: HologramState; hi: string; en: string; ms: number }> = [
-  { state: "listening", hi: "सुन रहा हूँ: “डिस्प्ले सेटिंग्स खोलो और हेल्थ चेक करो”", en: "Listening: “Open Display Settings and check system health”", ms: 1600 },
-  { state: "thinking", hi: "प्लानिंग: सबसे सुरक्षित 3-स्टेप DAG बना रहा हूँ...", en: "Thinking: Building safest 3-step DAG plan...", ms: 1600 },
-  { state: "vision", hi: "स्क्रीन स्कैन: OmniParser SoM + UIA से एलिमेंट्स देख रहा हूँ...", en: "Vision: Scanning elements via OmniParser SoM + UIA...", ms: 1700 },
-  { state: "acting", hi: "एक्शन: Windows पर सुरक्षित स्टेप चला रहा हूँ...", en: "Executing: Running verified action on Windows...", ms: 1700 },
+  { state: "listening", hi: "सुन रही हूँ: “डिस्प्ले सेटिंग्स खोलो और हेल्थ चेक करो”", en: "Listening: “Open Display Settings and check system health”", ms: 1600 },
+  { state: "thinking", hi: "प्लानिंग: सबसे सुरक्षित 3-स्टेप DAG बना रही हूँ...", en: "Thinking: Building safest 3-step DAG plan...", ms: 1600 },
+  { state: "vision", hi: "स्क्रीन स्कैन: OmniParser SoM + UIA से एलिमेंट्स देख रही हूँ...", en: "Vision: Scanning elements via OmniParser SoM + UIA...", ms: 1700 },
+  { state: "acting", hi: "एक्शन: Windows पर सुरक्षित स्टेप चला रही हूँ...", en: "Executing: Running verified action on Windows...", ms: 1700 },
   { state: "approval", hi: "अनुमति: संवेदनशील बदलाव से पहले आपकी मंज़ूरी चाहिए", en: "Approval: Paused before sensitive change", ms: 1600 },
   { state: "done", hi: "पूरा हुआ: सभी स्टेप्स SHA-256 रसीद के साथ वेरीफाइड", en: "Done: Verified with SHA-256 receipt", ms: 1800 },
 ];
@@ -538,14 +541,20 @@ export function PrismHomeView({
     freqDataRef.current = floatBins;
 
     let lastUi = 0;
+    let lastMicPush = 0;
     const tick = (now: number) => {
       if (!analyserRef.current) return;
       analyserRef.current.getByteFrequencyData(bins);
       let sum = 0;
       for (let i = 0; i < bins.length; i++) sum += bins[i];
       const avg = sum / (bins.length * 255);
+      const micLvl = Math.min(1, avg * 3.2);
       if (activeSourcesRef.current.length === 0) {
-        audioLevelRef.current = Math.min(1, avg * 3.1);
+        audioLevelRef.current = micLvl;
+      }
+      if (!mutedRef.current && now - lastMicPush >= 32) {
+        lastMicPush = now;
+        onSendLipSync?.({ micLevel: micLvl });
       }
       const step = Math.max(1, Math.floor(bins.length / 16));
       for (let i = 0; i < 16; i++) {
@@ -661,15 +670,25 @@ export function PrismHomeView({
           } else if (msg.type === "tool_start") {
             onChangeState("vision", `${msg.name}...`);
           } else if (msg.type === "tool_result") {
-            pushMsg("action", `${msg.name}: ${msg.result?.message || msg.result?.error || "done"}`, Boolean(msg.result?.ok));
-            onChangeState(msg.result?.ok ? "done" : "approval", msg.result?.message || msg.result?.error);
+            const ok = Boolean(msg.result?.ok);
+            const detail = msg.result?.message || msg.result?.error || (ok ? "done" : "Action failed");
+            pushMsg("action", `${msg.name}: ${detail}`, ok);
+            if (!ok) {
+              setErrorMsg(`${msg.name}: ${detail}`);
+              onSendLipSync?.({ errorText: `${msg.name}: ${detail}` });
+              onChangeState("stopped", detail);
+            } else {
+              onChangeState("done", detail);
+            }
             setTimeout(() => {
               if (modeRef.current === "gemini_live") onChangeState("listening");
-            }, 900);
+            }, ok ? 900 : 2200);
           } else if (msg.type === "error") {
             sawServerError = true;
             clearConnectTimers();
-            setErrorMsg(msg.message || "Live voice error");
+            const errText = msg.message || "Live voice error";
+            setErrorMsg(errText);
+            onSendLipSync?.({ errorText: errText });
             stopAllVoice();
           }
         } catch {}
@@ -678,21 +697,23 @@ export function PrismHomeView({
       ws.onerror = async () => {
         if (sawServerError) return;
         clearConnectTimers();
+        let errText = "Live WebSocket error. Click Diagnose or check Settings.";
         try {
           await api.status();
-          setErrorMsg("Live WebSocket error. Click Diagnose or check Settings.");
         } catch {
-          setErrorMsg("Local Holi backend (127.0.0.1:8765) is not responding.");
+          errText = "Local Holi backend (127.0.0.1:8765) is not responding.";
         }
+        setErrorMsg(errText);
+        onSendLipSync?.({ errorText: errText });
         stopAllVoice();
       };
 
       ws.onclose = (ev) => {
         clearConnectTimers();
         if (!gotReady && !sawServerError && connectingRef.current) {
-          setErrorMsg(
-            `Live connection closed before ready (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ""}).`
-          );
+          const errText = `Live connection closed before ready (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ""}).`;
+          setErrorMsg(errText);
+          onSendLipSync?.({ errorText: errText });
           stopAllVoice();
           return;
         }
@@ -709,6 +730,35 @@ export function PrismHomeView({
       const source = audioCtx.createMediaStreamSource(stream);
       startAnalyserMeter(audioCtx, source);
 
+      // Instant client-side barge-in: stop Holi's speech immediately when user begins talking
+      let bargeHits = 0;
+      const maybeBargeIn = (micRms: number) => {
+        const isAiSpeaking = activeSourcesRef.current.length > 0 || Boolean(window.speechSynthesis?.speaking);
+        if (!isAiSpeaking || mutedRef.current) {
+          bargeHits = 0;
+          return;
+        }
+        if (micRms > 0.085) {
+          bargeHits += 1;
+          if (bargeHits >= 3) {
+            bargeHits = 0;
+            flushPlayback();
+            try {
+              window.speechSynthesis?.cancel();
+            } catch {}
+            audioLevelRef.current = 0;
+            onChangeState("listening", lang === "hi" ? "सुन रही हूँ — बोलिए" : "Listening — go ahead");
+            if (ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(JSON.stringify({ type: "interrupt" }));
+              } catch {}
+            }
+          }
+        } else {
+          bargeHits = Math.max(0, bargeHits - 1);
+        }
+      };
+
       try {
         await withTimeout(audioCtx.audioWorklet.addModule("./pcm-worklet.js"), 1500, "AudioWorklet load");
         if (wsRef.current !== ws) return;
@@ -716,7 +766,8 @@ export function PrismHomeView({
         workletRef.current = worklet;
         worklet.port.onmessage = (ev) => {
           if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
-          const { pcm } = ev.data as { pcm: ArrayBuffer; rms: number };
+          const { pcm, rms } = ev.data as { pcm: ArrayBuffer; rms: number };
+          maybeBargeIn(typeof rms === "number" ? rms : 0);
           ws.send(JSON.stringify({ type: "audio", data: bytesToB64(new Uint8Array(pcm)) }));
         };
         source.connect(worklet);
@@ -728,6 +779,7 @@ export function PrismHomeView({
         processor.onaudioprocess = (e) => {
           if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
           const input = e.inputBuffer.getChannelData(0);
+          maybeBargeIn(computeRms(input, 2.2));
           ws.send(JSON.stringify({ type: "audio", data: downsampleToPcm16kB64(input, audioCtx.sampleRate) }));
         };
         source.connect(processor);
@@ -735,7 +787,9 @@ export function PrismHomeView({
       }
     } catch (err: any) {
       clearConnectTimers();
-      setErrorMsg(`Mic/Connect error: ${err?.message || err}`);
+      const errText = `Mic/Connect error: ${err?.message || err}`;
+      setErrorMsg(errText);
+      onSendLipSync?.({ errorText: errText });
       stopAllVoice();
     }
   };
@@ -857,15 +911,22 @@ export function PrismHomeView({
 
     setBusy(true);
     try {
-      onChangeState("thinking", lang === "hi" ? `समझ रहा हूँ: “${text}”` : `Thinking about: “${text}”`);
+      onChangeState("thinking", lang === "hi" ? `समझ रही हूँ: “${text}”` : `Thinking about: “${text}”`);
       const res = await onSendCommand(text);
       if (res.matched) {
-        if (res.tool) pushMsg("action", `${res.tool}: ${res.result?.message || "done"}`, Boolean(res.result?.ok));
-        onChangeState("acting", res.reply);
-        pushMsg("holi", res.reply);
-        setTimeout(() => onChangeState("done", res.reply), 850);
+        if (res.tool) pushMsg("action", `${res.tool}: ${res.result?.message || res.result?.error || "done"}`, Boolean(res.result?.ok));
+        if (res.result && res.result.ok === false) {
+          const errDetail = res.result?.error || res.result?.message || "Action failed";
+          setErrorMsg(errDetail);
+          onSendLipSync?.({ errorText: errDetail });
+          onChangeState("stopped", errDetail);
+        } else {
+          onChangeState("acting", res.reply);
+          pushMsg("holi", res.reply);
+          setTimeout(() => onChangeState("done", res.reply), 850);
+        }
       } else {
-        onChangeState("vision", lang === "hi" ? "स्क्रीन संदर्भ व DAG प्लान तैयार कर रहा हूँ..." : "Inspecting screen & planning DAG...");
+        onChangeState("vision", lang === "hi" ? "स्क्रीन संदर्भ व DAG प्लान तैयार कर रही हूँ..." : "Inspecting screen & planning DAG...");
         await onScanScreen();
         await onRunGoal(text);
         const reply =
@@ -875,6 +936,12 @@ export function PrismHomeView({
         pushMsg("holi", reply);
         onChangeState("done", reply);
       }
+    } catch (err: any) {
+      const errDetail = `Error: ${err?.message || err}`;
+      setErrorMsg(errDetail);
+      pushMsg("action", errDetail, false);
+      onSendLipSync?.({ errorText: errDetail });
+      onChangeState("stopped", errDetail);
     } finally {
       setBusy(false);
     }

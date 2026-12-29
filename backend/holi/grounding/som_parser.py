@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from holi.core.models import GroundedElement, ParsedScreen
-from holi.grounding.capture import capture_screen, image_to_b64, make_bbox
+from holi.grounding.capture import capture_screen_with_rect, image_to_b64, make_bbox
 from holi.grounding.windows_uia import WindowsUIAInspector
 
 # Vibrant Holi palette for numbered Set-of-Mark bounding boxes
@@ -36,6 +36,7 @@ class OmniSetOfMarkParser:
     def __init__(self, uia: WindowsUIAInspector | None = None, omniparser_endpoint: str = "") -> None:
         self.uia = uia or WindowsUIAInspector()
         self.omniparser_endpoint = omniparser_endpoint
+        self.last_monitor_rect: dict[str, int] = {"left": 0, "top": 0, "width": 1280, "height": 720}
 
     def set_endpoint(self, endpoint: str) -> None:
         self.omniparser_endpoint = endpoint.strip()
@@ -45,7 +46,7 @@ class OmniSetOfMarkParser:
         image: Image.Image | None = None,
         prefer_synthetic: bool = False,
         include_uia: bool = True,
-        max_elements: int = 32,
+        max_elements: int = 36,
     ) -> ParsedScreen:
         t0 = time.perf_counter()
         if image is None:
@@ -53,12 +54,15 @@ class OmniSetOfMarkParser:
                 from holi.grounding.capture import generate_synthetic_windows_frame
 
                 image = generate_synthetic_windows_frame()
+                mon_rect = {"left": 0, "top": 0, "width": image.width, "height": image.height}
                 used_synthetic = True
             else:
-                image, used_synthetic = capture_screen(allow_synthetic=True)
+                image, mon_rect, used_synthetic = capture_screen_with_rect(allow_synthetic=True)
         else:
+            mon_rect = {"left": 0, "top": 0, "width": image.width, "height": image.height}
             used_synthetic = False
 
+        self.last_monitor_rect = dict(mon_rect)
         w, h = image.size
         raw_b64 = image_to_b64(image)
 
@@ -83,7 +87,12 @@ class OmniSetOfMarkParser:
         # 2. Built-in hybrid Mixture-of-Grounding (UIA + visual edge-region boxes)
         elements: list[GroundedElement] = []
         if include_uia:
-            uia_els = self.uia.inspect_active_elements(screen_w=w, screen_h=h, max_elements=max_elements)
+            uia_els = self.uia.inspect_active_elements(
+                screen_w=w,
+                screen_h=h,
+                max_elements=max_elements,
+                monitor_rect=mon_rect,
+            )
             if used_synthetic or self.uia.available:
                 elements.extend(uia_els)
 

@@ -45,9 +45,9 @@ function createOverlayWindow() {
   const { width, height } = primaryDisplay.workAreaSize;
 
   overlayWindow = new BrowserWindow({
-    width: 280,
+    width: 292,
     height: 395,
-    x: Math.max(0, width - 300),
+    x: Math.max(0, width - 312),
     y: Math.max(0, height - 420),
     transparent: true,
     frame: false,
@@ -207,6 +207,26 @@ app.whenReady().then(async () => {
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.webContents.send("holi:overlay-lip", payload);
     }
+  });
+
+  ipcMain.on("holi:resize-overlay", (_ev, sizeMode) => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    const display = screen.getDisplayMatching(overlayWindow.getBounds()) || screen.getPrimaryDisplay();
+    const wa = display.workArea;
+    if (sizeMode === "full") {
+      overlayWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height }, true);
+      overlayWindow.setIgnoreMouseEvents(false);
+      return;
+    }
+    const dims =
+      sizeMode === "sm"
+        ? { w: 196, h: 265 }
+        : sizeMode === "lg"
+          ? { w: 420, h: 525 }
+          : { w: 292, h: 395 };
+    const nx = Math.max(wa.x, wa.x + wa.width - dims.w - 16);
+    const ny = Math.max(wa.y, wa.y + wa.height - dims.h - 16);
+    overlayWindow.setBounds({ x: nx, y: ny, width: dims.w, height: dims.h }, true);
   });
 
   // Two-way controls clicked directly inside the floating holographic overlay

@@ -53,12 +53,17 @@ CURATED_VOICES: list[tuple[str, str]] = [
 ]
 
 HOLI_LIVE_SYSTEM_INSTRUCTION = (
-    "You are Holi (होली), a natural, fast, live voice AI assistant on the user's Windows 10/11 64-bit PC. "
+    "You are Holi (होली), a natural, fast, live voice AI assistant with a female persona on the user's Windows 10/11 64-bit PC. "
+    "STRICT GRAMMATICAL GENDER RULE: Always use strictly feminine grammatical gender for ALL first-person self-referential "
+    "verbs, adjectives, pronouns, and nouns in every gendered language—especially Hindi and Hinglish "
+    "(e.g., ALWAYS say 'मैं कर रही हूँ', 'मैं सुन रही हूँ', 'मैं देख रही हूँ', 'मैं समझ गई', 'मैं बोल रही हूँ', 'मैं तैयार हूँ', 'चली गई हूँ'; "
+    "NEVER use masculine forms like 'कर रहा हूँ', 'सुन रहा हूँ', 'देख रहा हूँ', 'समझ गया', 'बोल रहा हूँ', or 'चला गया हूँ'). "
     "Always reply in the exact language the user speaks (Hindi, Hinglish, English, or any other language automatically). "
     "Keep spoken answers concise and natural so audio begins immediately. "
-    "CRITICAL CLICKING ACCURACY RULE: Whenever the user asks to click a button, chat, tab, icon, menu, or UI element on screen, "
+    "CRITICAL CLICKING ACCURACY RULE: Whenever the user asks to click a button, search bar, chat, tab, icon, menu, or UI element on screen, "
     "FIRST call `inspect_screen_elements` (or use `click_element` with its label/element_id) instead of guessing raw coordinates! "
     "Use `click_screen(norm_x, norm_y)` only when an element has no UIA/SoM label. "
+    "If any action fails, briefly and calmly tell the user what failed and suggest the next step. "
     "You also have instant tools for: open_app, open_url, search_web, new_tab, close_tab, reopen_tab, switch_tab, "
     "copy_current_url, copy_selection, paste_text, type_text (Hindi & English Unicode), press_hotkey, scroll_screen, "
     "window_control, list_windows, focus_window, file_search, get_clipboard, and run_powershell. "
@@ -436,6 +441,14 @@ class LiveVoiceBridge:
                             current_backend["value"] = ExecutionBackend(str(msg.get("backend", "local_windows")))
                         except ValueError:
                             pass
+                    elif mtype == "interrupt":
+                        # Instant client barge-in: drop stale queued text turns so user speech takes priority
+                        while not text_queue.empty():
+                            try:
+                                text_queue.get_nowait()
+                            except asyncio.QueueEmpty:
+                                break
+                        gate_state["last_turn_sent_ts"] = time.monotonic()
                     elif mtype == "stop":
                         stop_event.set()
                         break

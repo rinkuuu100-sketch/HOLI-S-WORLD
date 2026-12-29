@@ -61,30 +61,36 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.3.0
+      - name: Publish GitHub Release v4.4.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.3.0
-          name: "Holi (होली) v4.3.0 — 3D Cartoon Avatar Overlay & Phoneme Lip-Sync"
+          tag_name: v4.4.0
+          name: "Holi (होली) v4.4.0 — 8-Color Floating Particles, Double-Click Controls, Resize, Barge-In & UI Accuracy"
           body: |
-            ## Holi (होली) v4.3.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.4.0 — Windows 10/11 (64-bit / x64)
 
-            ### Changes in v4.3.0 (Overlay Replacement Only):
-            - **Replaced Floating Holographic Overlay with Your 3D Cartoon Avatar (`rinkuuu100-sketch/avt`):**
-              - Integrated the exact `holi_clean_happy.png` 3D cartoon portrait using a **100% free, open-source, zero-dependency WebGL Live2D-style vertex & fragment muscle shader** (bundled offline for zero CORS/network failures on Windows 10/11 x64, with Canvas2D fallback).
-              - Includes flowing wavy hair breeze + inertia lag, natural cursor-tracking eye gaze, micro-saccades, autonomous/transition blinking, brow expressions, cheek lift, subsurface blush, and smooth bottom glass dissolve.
-            - **Fixed Natural Phoneme + Blendshape Lip-Sync with Live Gemini Voice:**
-              - Added dual-locked English + Hindi/Devanagari + Hinglish **phoneme-to-viseme** scheduling (`WORD_VISEME_MAP`, `HINDI_WORD_MAP`, co-articulation smoothing) fused with real-time **24 kHz output audio RMS & 3-band formant analysis** (`low`/`mid`/`high`).
-              - Driven by monotone-clamped C¹ Catmull-Rom splines and critically-damped 2nd-order muscle springs (jaw drop, lip rounding/pucker, bilabial `M/B/P` press, teeth/tongue cavity) — closes cleanly on pauses and interruptions.
-              - Also syncs Quick Voice (`speechSynthesis`) word boundaries via PLL tracking.
-            - **Everything Else Kept 100% Intact:**
-              - Gemini Live voice pipeline, main Liquid Glass UI, settings, grounding, workflows, and all 5 floating overlay controls (`Mic`, `CC` live subtitles, `Open/Expand`, `Settings`, `Hide`) remain unchanged.
+            ### New Features & Fixes in v4.4.0:
+            - **Strict Female First-Person Grammatical Gender:** Updated Holi's system prompt and all Hindi UI/offline-command strings to strictly enforce feminine self-referential grammar (e.g., `मैं कर रही हूँ`, `मैं सुन रही हूँ`, `चली गई हूँ`).
+            - **Improved UI Element Detection & Click Accuracy:**
+              - Fixed multi-monitor double-offsetting bug by normalizing Windows UIA rects into monitor-local coordinates with Per-Monitor V2 DPI awareness.
+              - Expanded UIA control coverage (`Edit`, `ComboBox`, `Button`, `SplitButton`, `MenuItem`, `TabItem`, `Hyperlink`, `CheckBox`, `RadioButton`, `Document`, `TreeItem`, etc.), filtered hidden/disabled/off-screen/giant containers, and scanned up to 450 descendants.
+              - Added fuzzy + role-alias matching (`search bar`, `button`, `menu`, `tab`) and automatic fresh-screen re-parse on stale cache misses.
+            - **Floating Particles + Exact 8-Color Indicator System (`rinkuuu100-sketch/avt` `b923113`):**
+              - 86 mirrored audio-reactive stardust motes (15 base resting pairs) scaling intensity, radius, and speed dynamically with live mic volume (`Input`) and Gemini speech playback (`Speaking`).
+              - Exact 8-color state mapping: **Blue** (Processing), **Green** (Success), **Red** (Error), **Yellow** (Warning), **Purple** (Analysis), **Orange** (Standby), **Cyan** (Input), **White** (Idle).
+              - Also includes all 5 borderless shader modes (`Particles`, `Light Tint`, `Internal Pulse`, `Temp Shift`, `Liquid Wave`, `Off`).
+            - **Double-Click Controls & Avatar Size Customization:**
+              - Bottom control bar (`Mic`, `CC`, `Studio`, `Expand`, `Settings`, `Hide`) is now **hidden by default** — **double-click the avatar** to show/hide it (single-click toggles voice cleanly without accidental triggers).
+              - Resize anytime via **Small**, **Medium**, **Large**, or **Full Desktop View**, plus an **8-State Test Strip** inside the Studio panel.
+            - **Instant Barge-In & Graceful Error Notifications:**
+              - Stops Holi's speech immediately when you start talking (client-side VAD barge-in + backend `interrupt` message).
+              - Displays clear auto-dismissing red error notifications on both the overlay and main UI when any action or connection fails.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.3.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.3.0-x64.exe** — Portable Standalone
+            - **Holi-4.4.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.4.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.3.0-x64.exe
-            desktop/release/Holi-Portable-4.3.0-x64.exe
+            desktop/release/Holi-4.4.0-x64.exe
+            desktop/release/Holi-Portable-4.4.0-x64.exe
           draft: false
           prerelease: false

@@ -26,13 +26,17 @@
         align-items: center;
         justify-content: flex-end;
         padding: 4px 10px 10px;
-        gap: 5px;
+        gap: 6px;
         -webkit-app-region: drag;
+      }
+      body.size-full #wrap {
+        justify-content: center;
+        padding: 18px 24px 28px;
       }
       .avatar-stage {
         position: relative;
-        width: 224px;
-        height: 224px;
+        width: var(--avatar-dim, 224px);
+        height: var(--avatar-dim, 224px);
         flex-shrink: 0;
         display: flex;
         align-items: center;
@@ -43,33 +47,46 @@
         cursor: pointer;
         -webkit-app-region: no-drag;
         outline: none;
-        transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+                    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+                    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .avatar-stage:hover {
-        transform: translateY(-1px) scale(1.015);
+        transform: translateY(-1px) scale(1.012);
       }
       .avatar-stage:active {
-        transform: scale(0.985);
+        transform: scale(0.988);
       }
       #halo {
         position: absolute;
-        inset: 18px;
+        inset: 10%;
         border-radius: 999px;
         pointer-events: none;
         background: radial-gradient(
           circle at 50% 46%,
-          var(--halo-core, rgba(245, 158, 11, 0.24)) 0%,
-          var(--halo-edge, rgba(236, 72, 153, 0.10)) 48%,
+          var(--halo-core, rgba(248, 250, 252, 0.20)) 0%,
+          var(--halo-edge, rgba(226, 232, 240, 0.08)) 48%,
           rgba(0, 0, 0, 0) 74%
         );
-        filter: blur(10px);
+        filter: blur(12px);
         transition: opacity 260ms ease, transform 120ms linear;
-        opacity: 0.72;
+        opacity: 0.68;
+        z-index: 0;
+      }
+      #particles-canvas {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 128%;
+        height: 120%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 3;
       }
       #avatar-canvas {
         position: relative;
-        width: 224px;
-        height: 224px;
+        width: 100%;
+        height: 100%;
         display: block;
         pointer-events: none;
         z-index: 2;
@@ -90,49 +107,35 @@
       #static-fallback.hidden {
         opacity: 0;
       }
-      #status-pill {
+      #error-toast {
         position: relative;
-        z-index: 3;
-        padding: 3px 10px;
-        margin-top: -14px;
-        border-radius: 999px;
-        background: rgba(12, 17, 28, 0.80);
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        color: #f8fafc;
+        z-index: 6;
+        max-width: min(320px, 94%);
+        padding: 6px 12px;
+        border-radius: 12px;
+        background: rgba(127, 29, 29, 0.90);
+        border: 1px solid rgba(252, 165, 165, 0.60);
+        color: #fef2f2;
         font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
+        line-height: 1.35;
+        text-align: center;
         backdrop-filter: blur(18px);
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
-        max-width: 100%;
+        box-shadow: 0 10px 26px rgba(239, 68, 68, 0.32);
+        cursor: pointer;
+        -webkit-app-region: no-drag;
       }
-      #label {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 210px;
-      }
-      #dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 999px;
-        background: #e97817;
-        flex-shrink: 0;
-        box-shadow: 0 0 8px currentColor;
-        transition: background 180ms ease;
+      #error-toast.hidden {
+        display: none;
       }
       #caption-box {
         position: relative;
-        z-index: 3;
-        width: 100%;
-        max-height: 52px;
+        z-index: 5;
+        width: min(100%, 420px);
+        max-height: 56px;
         overflow: hidden;
-        padding: 6px 10px;
+        padding: 6px 11px;
         border-radius: 14px;
-        background: rgba(12, 17, 28, 0.82);
+        background: rgba(12, 17, 28, 0.80);
         border: 1px solid rgba(255, 255, 255, 0.14);
         color: #f1f5f9;
         font-size: 11px;
@@ -148,24 +151,133 @@
       #caption-box.hidden {
         display: none;
       }
-      #controls {
+      /* Bottom control bar & studio tray — HIDDEN BY DEFAULT, revealed only by double-clicking avatar */
+      #controls-dock {
         position: relative;
-        z-index: 3;
+        z-index: 6;
         display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        max-width: min(100%, 380px);
+        -webkit-app-region: no-drag;
+        transition: opacity 180ms ease, transform 180ms ease;
+      }
+      #controls-dock.hidden {
+        display: none;
+      }
+      #status-pill {
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: rgba(12, 17, 28, 0.80);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        color: #f8fafc;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        backdrop-filter: blur(18px);
+        display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 5px 8px;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+        max-width: 100%;
+      }
+      #label {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 220px;
+      }
+      #dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #f8fafc;
+        flex-shrink: 0;
+        box-shadow: 0 0 8px currentColor;
+        transition: background 180ms ease;
+      }
+      #studio-panel {
+        width: 266px;
+        padding: 8px;
+        border-radius: 14px;
+        background: rgba(10, 14, 24, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        backdrop-filter: blur(22px);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      #studio-panel.hidden {
+        display: none;
+      }
+      .panel-row-label {
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: rgba(226, 232, 240, 0.62);
+        margin-bottom: 3px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .chip-grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 4px;
+      }
+      .chip-grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4px;
+      }
+      .chip-btn {
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05);
+        color: #e2e8f0;
+        border-radius: 8px;
+        padding: 4px 4px;
+        font-size: 9.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        transition: all 120ms ease;
+      }
+      .chip-btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+      }
+      .chip-btn.active {
+        background: rgba(255, 255, 255, 0.20);
+        border-color: rgba(255, 255, 255, 0.45);
+        color: #fff;
+      }
+      .swatch {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        flex-shrink: 0;
+      }
+      #controls {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 7px;
         border-radius: 16px;
-        background: rgba(12, 17, 28, 0.84);
+        background: rgba(12, 17, 28, 0.86);
         border: 1px solid rgba(255, 255, 255, 0.16);
         backdrop-filter: blur(24px);
         box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-        -webkit-app-region: no-drag;
       }
       .ctrl-btn {
-        width: 30px;
-        height: 30px;
-        border-radius: 10px;
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
         border: 1px solid rgba(255, 255, 255, 0.12);
         background: rgba(255, 255, 255, 0.06);
         color: #e2e8f0;
@@ -174,7 +286,7 @@
         align-items: center;
         justify-content: center;
         transition: all 140ms ease;
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 700;
       }
       .ctrl-btn:hover {
@@ -182,23 +294,28 @@
         color: #ffffff;
         transform: translateY(-1px);
       }
-      .ctrl-btn.active-teal {
-        background: rgba(13, 148, 136, 0.88);
-        border-color: rgba(94, 234, 212, 0.65);
+      .ctrl-btn.active-cyan {
+        background: rgba(6, 182, 212, 0.88);
+        border-color: rgba(103, 232, 249, 0.72);
         color: #ffffff;
       }
       .ctrl-btn.active-emerald {
-        background: rgba(5, 150, 105, 0.42);
-        border-color: rgba(110, 231, 183, 0.55);
+        background: rgba(16, 185, 129, 0.42);
+        border-color: rgba(110, 231, 183, 0.58);
         color: #a7f3d0;
       }
+      .ctrl-btn.active-purple {
+        background: rgba(168, 85, 247, 0.46);
+        border-color: rgba(216, 180, 254, 0.65);
+        color: #f3e8ff;
+      }
       .ctrl-btn.close-btn:hover {
-        background: rgba(220, 38, 38, 0.85);
+        background: rgba(239, 68, 68, 0.88);
         border-color: rgba(252, 165, 165, 0.6);
       }
       .ctrl-btn svg {
-        width: 14px;
-        height: 14px;
+        width: 13px;
+        height: 13px;
         stroke: currentColor;
         fill: none;
         stroke-width: 2;
@@ -209,54 +326,117 @@
   </head>
   <body>
     <div id="wrap">
-      <button class="avatar-stage" id="avatar-btn" title="Click to start/stop live voice">
+      <div id="error-toast" class="hidden" title="Click to dismiss"></div>
+
+      <button
+        class="avatar-stage"
+        id="avatar-btn"
+        title="Click to talk • Double-click to show/hide controls"
+      >
         <div id="halo"></div>
         <img id="static-fallback" alt="Holi avatar" draggable="false" />
         <canvas id="avatar-canvas" width="448" height="448"></canvas>
+        <canvas id="particles-canvas"></canvas>
       </button>
-
-      <div id="status-pill">
-        <span id="dot"></span>
-        <span id="label">Holi • Ready</span>
-      </div>
 
       <div id="caption-box" class="hidden"></div>
 
-      <div id="controls">
-        <button class="ctrl-btn" id="btn-mic" title="Start / Stop Live Voice">
-          <svg viewBox="0 0 24 24">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-            <line x1="12" x2="12" y1="19" y2="22" />
-          </svg>
-        </button>
+      <!-- Hidden by default — double-click the avatar to toggle -->
+      <div id="controls-dock" class="hidden">
+        <div id="status-pill">
+          <span id="dot"></span>
+          <span id="label">Holi • Idle</span>
+        </div>
 
-        <button class="ctrl-btn active-emerald" id="btn-cc" title="Subtitles / Live Captions (CC)">
-          CC
-        </button>
+        <div id="studio-panel" class="hidden">
+          <div>
+            <div class="panel-row-label">
+              <span>Avatar Size</span>
+              <span id="size-readout">Medium</span>
+            </div>
+            <div class="chip-grid-4">
+              <button class="chip-btn" data-size="sm">Small</button>
+              <button class="chip-btn active" data-size="md">Med</button>
+              <button class="chip-btn" data-size="lg">Large</button>
+              <button class="chip-btn" data-size="full">Full</button>
+            </div>
+          </div>
 
-        <button class="ctrl-btn" id="btn-expand" title="Open &amp; Expand Holi">
-          <svg viewBox="0 0 24 24">
-            <polyline points="15 3 21 3 21 9" />
-            <polyline points="9 21 3 21 3 15" />
-            <line x1="21" x2="14" y1="3" y2="10" />
-            <line x1="3" x2="10" y1="21" y2="14" />
-          </svg>
-        </button>
+          <div>
+            <div class="panel-row-label">
+              <span>Status Glow Mode</span>
+              <span id="ind-readout">Particles</span>
+            </div>
+            <div class="chip-grid-3">
+              <button class="chip-btn active" data-ind="particles">Particles</button>
+              <button class="chip-btn" data-ind="tint">Tint</button>
+              <button class="chip-btn" data-ind="pulse">Pulse</button>
+              <button class="chip-btn" data-ind="temperature">Temp</button>
+              <button class="chip-btn" data-ind="wave">Wave</button>
+              <button class="chip-btn" data-ind="none">Off</button>
+            </div>
+          </div>
 
-        <button class="ctrl-btn" id="btn-settings" title="Open Settings">
-          <svg viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-          </svg>
-        </button>
+          <div>
+            <div class="panel-row-label">
+              <span>Test 8 States</span>
+              <button id="btn-state-live" class="chip-btn" style="padding:1px 6px;font-size:8.5px;">Live</button>
+            </div>
+            <div class="chip-grid-4">
+              <button class="chip-btn" data-test-state="idle"><span class="swatch" style="background:#F8FAFC"></span>Idle</button>
+              <button class="chip-btn" data-test-state="input"><span class="swatch" style="background:#06B6D4"></span>Input</button>
+              <button class="chip-btn" data-test-state="processing"><span class="swatch" style="background:#3B82F6"></span>Blue</button>
+              <button class="chip-btn" data-test-state="analysis"><span class="swatch" style="background:#A855F7"></span>Scan</button>
+              <button class="chip-btn" data-test-state="success"><span class="swatch" style="background:#10B981"></span>Done</button>
+              <button class="chip-btn" data-test-state="warning"><span class="swatch" style="background:#FACC15"></span>Warn</button>
+              <button class="chip-btn" data-test-state="error"><span class="swatch" style="background:#EF4444"></span>Error</button>
+              <button class="chip-btn" data-test-state="standby"><span class="swatch" style="background:#F97316"></span>Stby</button>
+            </div>
+          </div>
+        </div>
 
-        <button class="ctrl-btn close-btn" id="btn-close" title="Hide Overlay">
-          <svg viewBox="0 0 24 24">
-            <line x1="18" x2="6" y1="6" y2="18" />
-            <line x1="6" x2="18" y1="6" y2="18" />
-          </svg>
-        </button>
+        <div id="controls">
+          <button class="ctrl-btn" id="btn-mic" title="Start / Stop Live Voice">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
+          </button>
+
+          <button class="ctrl-btn active-emerald" id="btn-cc" title="Subtitles / Live Captions (CC)">
+            CC
+          </button>
+
+          <button class="ctrl-btn" id="btn-studio" title="Avatar Size, Particles &amp; 8-State Test">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8-4.9-3.6h6.1z" />
+            </svg>
+          </button>
+
+          <button class="ctrl-btn" id="btn-expand" title="Open &amp; Expand Holi Main Window">
+            <svg viewBox="0 0 24 24">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" x2="14" y1="3" y2="10" />
+              <line x1="3" x2="10" y1="21" y2="14" />
+            </svg>
+          </button>
+
+          <button class="ctrl-btn" id="btn-settings" title="Open Settings">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+
+          <button class="ctrl-btn close-btn" id="btn-close" title="Hide Overlay">
+            <svg viewBox="0 0 24 24">
+              <line x1="18" x2="6" y1="6" y2="18" />
+              <line x1="6" x2="18" y1="6" y2="18" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -270,29 +450,58 @@
         const halo = document.getElementById("halo");
         const staticImg = document.getElementById("static-fallback");
         const canvas = document.getElementById("avatar-canvas");
-        const label = document.getElementById("label");
-        const dot = document.getElementById("dot");
+        const particlesCanvas = document.getElementById("particles-canvas");
+        const errorToast = document.getElementById("error-toast");
         const captionBox = document.getElementById("caption-box");
+        const controlsDock = document.getElementById("controls-dock");
+        const studioPanel = document.getElementById("studio-panel");
+        const statusLabel = document.getElementById("label");
+        const dot = document.getElementById("dot");
+        const sizeReadout = document.getElementById("size-readout");
+        const indReadout = document.getElementById("ind-readout");
         const btnMic = document.getElementById("btn-mic");
         const btnCc = document.getElementById("btn-cc");
+        const btnStudio = document.getElementById("btn-studio");
         const btnExpand = document.getElementById("btn-expand");
         const btnSettings = document.getElementById("btn-settings");
         const btnClose = document.getElementById("btn-close");
+        const btnStateLive = document.getElementById("btn-state-live");
 
         if (AVATAR_SRC) staticImg.src = AVATAR_SRC;
 
         // ------------------------------------------------------------------
-        // 1. Holi State Metadata -> Avatar Mood Mapping
+        // 1. Exact 8-Color Operational State System
+        //    Blue=Processing, Green=Success, Red=Error, Yellow=Warning,
+        //    Purple=Analysis, Orange=Standby, Cyan=Input, White=Idle
         // ------------------------------------------------------------------
-        const STATES = {
-          idle:     { swatch: "#E97817", haloCore: "rgba(245,158,11,0.24)", haloEdge: "rgba(236,72,153,0.12)", mood: "happy" },
-          listening:{ swatch: "#0D9488", haloCore: "rgba(13,148,136,0.34)", haloEdge: "rgba(6,182,212,0.16)",  mood: "listening" },
-          thinking: { swatch: "#E97817", haloCore: "rgba(249,115,22,0.30)", haloEdge: "rgba(245,158,11,0.14)", mood: "thinking" },
-          vision:   { swatch: "#4F46E5", haloCore: "rgba(79,70,229,0.34)",  haloEdge: "rgba(56,189,248,0.16)", mood: "curious" },
-          acting:   { swatch: "#E1306C", haloCore: "rgba(225,48,108,0.34)", haloEdge: "rgba(251,113,133,0.18)",mood: "speaking" },
-          approval: { swatch: "#D97706", haloCore: "rgba(217,119,6,0.32)",  haloEdge: "rgba(251,191,36,0.14)", mood: "shy" },
-          done:     { swatch: "#059669", haloCore: "rgba(5,150,105,0.32)",  haloEdge: "rgba(52,211,153,0.14)", mood: "wink" },
-          stopped:  { swatch: "#DC2626", haloCore: "rgba(220,38,38,0.22)",  haloEdge: "rgba(248,113,113,0.08)",mood: "sleepy" },
+        const EIGHT_STATES = {
+          processing: { hex: "#3B82F6", rgb: [0.23, 0.51, 0.96], label: "Processing", energy: 0.88, mood: "thinking",  haloCore: "rgba(59,130,246,0.34)",  haloEdge: "rgba(96,165,250,0.16)" },
+          success:    { hex: "#10B981", rgb: [0.06, 0.73, 0.51], label: "Success",    energy: 0.76, mood: "wink",      haloCore: "rgba(16,185,129,0.34)",  haloEdge: "rgba(52,211,153,0.16)" },
+          error:      { hex: "#EF4444", rgb: [0.94, 0.27, 0.27], label: "Error",      energy: 0.82, mood: "surprised", haloCore: "rgba(239,68,68,0.36)",   haloEdge: "rgba(248,113,113,0.16)" },
+          warning:    { hex: "#FACC15", rgb: [0.98, 0.80, 0.08], label: "Warning",    energy: 0.72, mood: "shy",       haloCore: "rgba(250,204,21,0.32)",  haloEdge: "rgba(253,224,71,0.15)" },
+          analysis:   { hex: "#A855F7", rgb: [0.66, 0.33, 0.97], label: "Analysis",   energy: 0.84, mood: "curious",   haloCore: "rgba(168,85,247,0.34)",  haloEdge: "rgba(192,132,252,0.16)" },
+          standby:    { hex: "#F97316", rgb: [0.98, 0.45, 0.09], label: "Standby",    energy: 0.46, mood: "calm",      haloCore: "rgba(249,115,22,0.28)",  haloEdge: "rgba(251,146,60,0.13)" },
+          input:      { hex: "#06B6D4", rgb: [0.02, 0.71, 0.83], label: "Input",      energy: 0.74, mood: "listening", haloCore: "rgba(6,182,212,0.36)",   haloEdge: "rgba(34,211,238,0.17)" },
+          idle:       { hex: "#F8FAFC", rgb: [0.97, 0.98, 0.99], label: "Idle",       energy: 0.34, mood: "happy",     haloCore: "rgba(248,250,252,0.24)", haloEdge: "rgba(226,232,240,0.10)" },
+        };
+
+        // Map main app's HologramState names -> exact 8-color operational state
+        const STATE_ALIAS = {
+          idle: "idle",
+          listening: "input",
+          input: "input",
+          thinking: "processing",
+          processing: "processing",
+          vision: "analysis",
+          analysis: "analysis",
+          acting: "processing",
+          approval: "warning",
+          warning: "warning",
+          done: "success",
+          success: "success",
+          stopped: "error",
+          error: "error",
+          standby: "standby",
         };
 
         const MOOD_POSES = {
@@ -311,7 +520,6 @@
 
         // ------------------------------------------------------------------
         // 2. Phoneme -> Viseme Engine (English + Hindi/Devanagari + Hinglish)
-        //    Ported directly from rinkuuu100-sketch/avt/src/utils/speech.ts
         // ------------------------------------------------------------------
         const V = {
           REST:   { openness: 0.0,  width: 0.03,  round: 0.0,  lipPress: 0.0,  teeth: 0.0,  smileRelax: 0.0,  intensity: 0.0,  dur: 0.08 },
@@ -354,6 +562,7 @@
           accha: ["UH","SHCH","AA"], achha: ["UH","SHCH","AA"], bahut: ["MBP","UH","H","OO","STDN"],
           bolo: ["MBP","O","STDN","O"], sun: ["STDN","OO","STDN"], sunao: ["STDN","OO","STDN","AA","O"],
           batao: ["MBP","UH","STDN","AA","O"], shukriya: ["SHCH","OO","KG","STDN","EE","AA"],
+          rahi: ["STDN","UH","H","EE"], gayi: ["KG","UH","EE"],
         };
 
         const HINDI_WORD_MAP = {
@@ -366,12 +575,10 @@
           "तुम्हारे": ["STDN","OO","MBP","H","AA","STDN","EH"], "आज": ["AA","SHCH"], "क्या": ["KG","EE","AA"],
           "करूँ": ["KG","UH","STDN","OO"], "करूं": ["KG","UH","STDN","OO"], "कैसे": ["KG","AE","STDN","EH"],
           "लिए": ["STDN","EE","EH"], "बाय": ["MBP","AA","EE"], "होली": ["H","O","STDN","EE"],
+          "रही": ["STDN","UH","H","EE"], "गई": ["KG","UH","EE"],
         };
 
-        function isHindiText(t) {
-          return /[\u0900-\u097F]/.test(t);
-        }
-
+        function isHindiText(t) { return /[\u0900-\u097F]/.test(t); }
         function hindiConsonantToViseme(ch) {
           if ("मबभप".includes(ch)) return "MBP";
           if ("फ".includes(ch)) return "FV";
@@ -382,16 +589,13 @@
           if (ch === "य") return "EE";
           return "UH";
         }
-
         function decomposeHindiWord(word) {
           const bare = word.replace(/[\u0901\u0902\u0903\u093C]/g, "");
           if (HINDI_WORD_MAP[word]) return HINDI_WORD_MAP[word];
           if (HINDI_WORD_MAP[bare]) return HINDI_WORD_MAP[bare];
-          const seq = [];
-          const chars = Array.from(word);
+          const seq = [], chars = Array.from(word);
           for (let i = 0; i < chars.length; i++) {
-            const ch = chars[i];
-            const next = chars[i + 1] || "";
+            const ch = chars[i], next = chars[i + 1] || "";
             if ("\u0901\u0902\u0903\u093C\u094D".includes(ch)) continue;
             if (ch === "ओ" || ch === "ऑ") { seq.push("O"); continue; }
             if (ch === "औ") { seq.push("AA", "O"); continue; }
@@ -435,16 +639,13 @@
           }
           return seq.length > 0 ? seq : ["UH"];
         }
-
         function decomposeEnglishWord(raw) {
           const lower = raw.toLowerCase();
           if (WORD_VISEME_MAP[lower]) return WORD_VISEME_MAP[lower];
-          const seq = [];
+          const seq = [], n = lower.length;
           let i = 0;
-          const n = lower.length;
           while (i < n) {
-            const two = lower.slice(i, i + 2);
-            const ch = lower[i];
+            const two = lower.slice(i, i + 2), ch = lower[i];
             if (two === "oo" || two === "ue" || two === "ew") { seq.push("OO"); i += 2; continue; }
             if (two === "ee" || two === "ea" || two === "ie") { seq.push("EE"); i += 2; continue; }
             if (two === "oa" || two === "oe" || two === "oh") { seq.push("O"); i += 2; continue; }
@@ -462,15 +663,10 @@
             if (ch === "o") seq.push("O");
             else if (ch === "u") seq.push(i === n - 1 ? "OO" : "UH");
             else if (ch === "a") seq.push(i === n - 1 ? "AA" : "AE");
-            else if (ch === "e") {
-              if (!(i === n - 1 && n > 2)) seq.push("EH");
-            } else if (ch === "i") {
-              seq.push(i === n - 1 || n <= 2 ? "AA" : "EE");
-              if (i === n - 1 || n <= 2) seq.push("EE");
-            } else if (ch === "y") {
-              seq.push(i === n - 1 && n <= 3 ? "AA" : "EE");
-              if (i === n - 1 && n <= 3) seq.push("EE");
-            } else if ("mbp".includes(ch)) seq.push("MBP");
+            else if (ch === "e") { if (!(i === n - 1 && n > 2)) seq.push("EH"); }
+            else if (ch === "i") { seq.push(i === n - 1 || n <= 2 ? "AA" : "EE"); if (i === n - 1 || n <= 2) seq.push("EE"); }
+            else if (ch === "y") { seq.push(i === n - 1 && n <= 3 ? "AA" : "EE"); if (i === n - 1 && n <= 3) seq.push("EE"); }
+            else if ("mbp".includes(ch)) seq.push("MBP");
             else if ("fv".includes(ch)) seq.push("FV");
             else if (ch === "w") seq.push("W");
             else if (ch === "j") seq.push("SHCH");
@@ -481,91 +677,51 @@
           }
           return seq.length > 0 ? seq : ["UH"];
         }
-
         function collapseRepeats(seq) {
           const out = [];
-          for (const k of seq) {
-            if (out.length === 0 || out[out.length - 1] !== k) out.push(k);
-          }
+          for (const k of seq) if (out.length === 0 || out[out.length - 1] !== k) out.push(k);
           return out;
         }
-
         function smoothCoarticulation(frames) {
           if (frames.length <= 3) return frames;
           const out = frames.map((f) => ({ ...f }));
           for (let i = 1; i < frames.length - 1; i++) {
-            const prev = frames[i - 1];
-            const curr = frames[i];
-            const next = frames[i + 1];
-            const isHold = curr.openness === 0 && curr.lipPress < 0.1 && curr.intensity < 0.02;
-            const isLipSeal = curr.lipPress > 0.65;
-            if (isHold || isLipSeal) continue;
-            const blend = (a, b, c) => a * 0.16 + b * 0.68 + c * 0.16;
-            out[i] = {
-              ...curr,
-              openness: blend(prev.openness, curr.openness, next.openness),
-              width: blend(prev.width, curr.width, next.width),
-              round: blend(prev.round, curr.round, next.round),
-              lipPress: prev.lipPress * 0.1 + curr.lipPress * 0.8 + next.lipPress * 0.1,
-              teeth: blend(prev.teeth, curr.teeth, next.teeth),
-              smileRelax: blend(prev.smileRelax, curr.smileRelax, next.smileRelax),
-              intensity: blend(prev.intensity, curr.intensity, next.intensity),
-            };
+            const prev = frames[i - 1], curr = frames[i], next = frames[i + 1];
+            if ((curr.openness === 0 && curr.lipPress < 0.1 && curr.intensity < 0.02) || curr.lipPress > 0.65) continue;
+            const b = (x, y, z) => x * 0.16 + y * 0.68 + z * 0.16;
+            out[i] = { ...curr, openness: b(prev.openness, curr.openness, next.openness), width: b(prev.width, curr.width, next.width), round: b(prev.round, curr.round, next.round), lipPress: prev.lipPress * 0.1 + curr.lipPress * 0.8 + next.lipPress * 0.1, teeth: b(prev.teeth, curr.teeth, next.teeth), smileRelax: b(prev.smileRelax, curr.smileRelax, next.smileRelax), intensity: b(prev.intensity, curr.intensity, next.intensity) };
           }
           return out;
         }
-
         function buildWordFrames(token, tokenStart, startSec, pace) {
           const rate = Math.min(1.35, Math.max(0.75, pace || 1.0));
           const clean = token.replace(/[,.;:!?।"'()—–-]/g, "");
-          const hasLongPause = /[.!?।]/.test(token);
-          const hasShortPause = /[,;:]/.test(token);
-          const hasEmphasis = /[!?]/.test(token);
+          const hasLongPause = /[.!?।]/.test(token), hasShortPause = /[,;:]/.test(token), hasEmphasis = /[!?]/.test(token);
           const out = [];
           let t = startSec;
-
           if (clean.length > 0) {
-            const rawSeq = isHindiText(clean) ? decomposeHindiWord(clean) : decomposeEnglishWord(clean);
-            const seq = collapseRepeats(rawSeq);
+            const seq = collapseRepeats(isHindiText(clean) ? decomposeHindiWord(clean) : decomposeEnglishWord(clean));
             const wordScale = seq.length <= 2 ? 1.16 : seq.length === 3 ? 1.05 : 0.92;
             const stressBoost = hasEmphasis ? 1.12 : 1.0;
-
             for (let i = 0; i < seq.length; i++) {
-              const key = seq[i];
-              const shape = V[key] || V.UH;
+              const key = seq[i], shape = V[key] || V.UH;
               const isVowel = "AA|AE|EH|EE|O|OO|UH".includes(key);
               const cadence = 0.92 + ((i * 7 + tokenStart * 3) % 5) * 0.04;
               const dur = (shape.dur * wordScale * cadence * (isVowel && seq.length === 1 ? 1.28 : 1.0)) / rate;
               const charIdx = tokenStart + Math.min(clean.length - 1, Math.floor((i / Math.max(1, seq.length)) * clean.length));
-              out.push({
-                atSec: t + dur * 0.45,
-                charIndex: charIdx,
-                openness: Math.min(1, shape.openness * (isVowel ? stressBoost : 1)),
-                width: shape.width,
-                round: shape.round,
-                lipPress: shape.lipPress,
-                teeth: shape.teeth,
-                smileRelax: shape.smileRelax,
-                intensity: Math.min(1, shape.intensity * stressBoost),
-                nod: i === 0 ? (hasEmphasis ? 0.92 : shape.nod ?? 0.40) : (shape.nod ?? 0.14) * 0.65,
-              });
+              out.push({ atSec: t + dur * 0.45, charIndex: charIdx, openness: Math.min(1, shape.openness * (isVowel ? stressBoost : 1)), width: shape.width, round: shape.round, lipPress: shape.lipPress, teeth: shape.teeth, smileRelax: shape.smileRelax, intensity: Math.min(1, shape.intensity * stressBoost), nod: i === 0 ? (hasEmphasis ? 0.92 : shape.nod ?? 0.40) : (shape.nod ?? 0.14) * 0.65 });
               t += dur;
             }
           }
-
           if (hasLongPause) {
             out.push({ atSec: t + 0.07 / rate, charIndex: tokenStart + token.length, openness: 0, width: 0.05, round: 0, lipPress: 0, teeth: 0, smileRelax: 0.1, intensity: 0, nod: 0.12 });
             t += 0.24 / rate;
           } else if (hasShortPause) {
             out.push({ atSec: t + 0.04 / rate, charIndex: tokenStart + token.length, openness: 0.03, width: 0.04, round: 0, lipPress: 0, teeth: 0, smileRelax: 0.12, intensity: 0.04, nod: 0 });
             t += 0.13 / rate;
-          } else {
-            t += 0.028 / rate;
-          }
-
+          } else { t += 0.028 / rate; }
           return { frames: out, endSec: t };
         }
-
         function buildSpeechTimeline(text, pace) {
           const rate = Math.min(1.35, Math.max(0.75, pace || 1.0));
           const frames = [
@@ -585,59 +741,116 @@
         }
 
         // ------------------------------------------------------------------
-        // 3. Live Dual-Locked Lip-Sync State (Gemini streaming + Audio Formants + TTS)
+        // 3. Overlay State, Preferences (Size, Indicator Mode, 8-State Override)
         // ------------------------------------------------------------------
-        let curState = "idle";
+        const PREFS_KEY = "holi_avatar_overlay_v44";
+        let prefs = { size: "md", indicator: "particles" };
+        try {
+          const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+          if (["sm", "md", "lg", "full"].includes(saved.size)) prefs.size = saved.size;
+          if (["particles", "tint", "pulse", "temperature", "wave", "none"].includes(saved.indicator)) prefs.indicator = saved.indicator;
+        } catch {}
+        function savePrefs() {
+          try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+        }
+
+        let liveStateKey = "idle";
+        let testStateOverride = null; // null = follow live Holi backend
+        let indicatorMode = prefs.indicator;
+        let avatarSizeMode = prefs.size;
         let ccEnabled = true;
         let micActive = false;
+        let controlsVisible = false; // HIDDEN BY DEFAULT — double-click avatar to toggle!
+        let studioOpen = false;
+        let errorTimer = null;
 
-        // Live audio envelope + 3-band spectral formant telemetry
-        const audio = {
-          active: false,
-          source: "gemini", // "gemini" | "tts"
-          rms: 0,
-          low: 0,
-          mid: 0,
-          high: 0,
-          smoothRms: 0,
-          smoothLow: 0,
-          smoothMid: 0,
-          smoothHigh: 0,
-          lastAudioAt: 0,
-        };
+        function getActiveStateKey() {
+          return testStateOverride || liveStateKey;
+        }
 
-        // Live streaming phoneme queue
-        const lip = {
-          speechId: "",
-          pendingBuf: "",
-          charCursor: 0,
-          lastDeltaAt: 0,
-          timeline: [],
-          timelineEndSec: 0,
-          clockSec: 0,
-          pace: 1.04,
-          ttsStartedAt: 0,
-          ttsOffsetSec: 0,
-        };
+        function showErrorToast(msg) {
+          const text = String(msg || "").trim();
+          if (!text) return;
+          errorToast.textContent = text;
+          errorToast.classList.remove("hidden");
+          if (errorTimer) clearTimeout(errorTimer);
+          errorTimer = setTimeout(() => errorToast.classList.add("hidden"), 5500);
+        }
+        errorToast.addEventListener("click", () => errorToast.classList.add("hidden"));
 
-        function resetLipSync(clearAudio = true) {
-          lip.speechId = "";
-          lip.pendingBuf = "";
-          lip.charCursor = 0;
-          lip.timeline = [];
-          lip.timelineEndSec = 0;
-          lip.clockSec = 0;
-          lip.ttsStartedAt = 0;
-          lip.ttsOffsetSec = 0;
-          if (clearAudio) {
-            audio.active = false;
-            audio.rms = 0;
-            audio.low = 0;
-            audio.mid = 0;
-            audio.high = 0;
+        function applySizeMode(mode, notifyMain = true) {
+          avatarSizeMode = ["sm", "md", "lg", "full"].includes(mode) ? mode : "md";
+          prefs.size = avatarSizeMode;
+          savePrefs();
+          document.body.classList.toggle("size-full", avatarSizeMode === "full");
+          const px =
+            avatarSizeMode === "sm" ? "132px" :
+            avatarSizeMode === "lg" ? "340px" :
+            avatarSizeMode === "full" ? "min(76vh, 680px)" :
+            "224px";
+          document.documentElement.style.setProperty("--avatar-dim", px);
+          const names = { sm: "Small", md: "Medium", lg: "Large", full: "Full Desktop" };
+          sizeReadout.textContent = names[avatarSizeMode] || "Medium";
+          document.querySelectorAll("[data-size]").forEach((b) => b.classList.toggle("active", b.dataset.size === avatarSizeMode));
+          if (notifyMain && window.holiOverlay?.setSize) {
+            window.holiOverlay.setSize(avatarSizeMode);
           }
         }
 
+        function applyIndicatorMode(mode) {
+          indicatorMode = ["particles", "tint", "pulse", "temperature", "wave", "none"].includes(mode) ? mode : "particles";
+          prefs.indicator = indicatorMode;
+          savePrefs();
+          const names = { particles: "Particles", tint: "Light Tint", pulse: "Internal Pulse", temperature: "Temp Shift", wave: "Liquid Wave", none: "Off" };
+          indReadout.textContent = names[indicatorMode] || "Particles";
+          document.querySelectorAll("[data-ind]").forEach((b) => b.classList.toggle("active", b.dataset.ind === indicatorMode));
+        }
+
+        function refreshStateVisuals(customLabel) {
+          const sk = getActiveStateKey();
+          const meta = EIGHT_STATES[sk] || EIGHT_STATES.idle;
+          dot.style.background = meta.hex;
+          dot.style.color = meta.hex;
+          halo.style.setProperty("--halo-core", meta.haloCore);
+          halo.style.setProperty("--halo-edge", meta.haloEdge);
+          statusLabel.textContent = customLabel || `Holi • ${meta.label}`;
+          document.querySelectorAll("[data-test-state]").forEach((b) => {
+            b.classList.toggle("active", testStateOverride === b.dataset.testState);
+          });
+          btnStateLive.classList.toggle("active", testStateOverride === null);
+        }
+
+        // Apply persisted size & indicator mode immediately
+        applySizeMode(avatarSizeMode, avatarSizeMode !== "md");
+        applyIndicatorMode(indicatorMode);
+        refreshStateVisuals();
+
+        // ------------------------------------------------------------------
+        // 4. Dual-Locked Lip-Sync + Separate Mic Energy for Input Particles
+        // ------------------------------------------------------------------
+        const audio = {
+          active: false,
+          source: "gemini",
+          rms: 0,           // Holi's speech playback loudness (drives lips + speaking particles)
+          micLevel: 0,      // User's live microphone loudness (drives cyan Input particles ONLY!)
+          low: 0, mid: 0, high: 0,
+          smoothRms: 0, smoothLow: 0, smoothMid: 0, smoothHigh: 0,
+          smoothMic: 0,
+          lastAudioAt: 0,
+          lastMicAt: 0,
+        };
+        const lip = {
+          speechId: "", pendingBuf: "", charCursor: 0, lastDeltaAt: 0,
+          timeline: [], timelineEndSec: 0, clockSec: 0, pace: 1.04,
+          ttsStartedAt: 0, ttsOffsetSec: 0,
+        };
+
+        function resetLipSync(clearAudio = true) {
+          lip.speechId = ""; lip.pendingBuf = ""; lip.charCursor = 0;
+          lip.timeline = []; lip.timelineEndSec = 0; lip.clockSec = 0;
+          lip.ttsStartedAt = 0; lip.ttsOffsetSec = 0;
+          if (clearAudio) { audio.active = false; audio.rms = 0; audio.low = 0; audio.mid = 0; audio.high = 0; }
+        }
         function appendTokensToStreamTimeline(tokensText) {
           if (!tokensText) return;
           const re = /\S+/g;
@@ -660,61 +873,44 @@
             const keepHead = Math.max(0, lip.timeline.length - 12);
             lip.timeline = lip.timeline.slice(0, keepHead).concat(smoothedTail);
             lip.timelineEndSec = t;
-            // Prune very old frames to keep memory bounded during long live calls
-            while (lip.timeline.length > 160 && lip.timeline[1].atSec < lip.clockSec - 0.5) {
-              lip.timeline.shift();
-            }
+            while (lip.timeline.length > 160 && lip.timeline[1].atSec < lip.clockSec - 0.5) lip.timeline.shift();
           }
         }
-
         function flushPendingWordBuffer() {
-          if (lip.pendingBuf.trim()) {
-            appendTokensToStreamTimeline(lip.pendingBuf);
-            lip.pendingBuf = "";
-          }
+          if (lip.pendingBuf.trim()) { appendTokensToStreamTimeline(lip.pendingBuf); lip.pendingBuf = ""; }
         }
-
         function handleLipPacket(p) {
           if (!p) return;
-          if (p.reset) {
-            resetLipSync(!p.active);
+          if (typeof p.errorText === "string" && p.errorText.trim()) {
+            showErrorToast(p.errorText);
+            liveStateKey = "error";
+            refreshStateVisuals(`Error • ${p.errorText.slice(0, 26)}`);
           }
+          if (typeof p.micLevel === "number") {
+            audio.micLevel = Math.max(0, Math.min(1, p.micLevel));
+            audio.lastMicAt = performance.now();
+          }
+          if (p.reset) resetLipSync(!p.active);
           if (typeof p.source === "string") audio.source = p.source;
           if (typeof p.pace === "number" && p.pace > 0.5) lip.pace = p.pace;
           if (typeof p.active === "boolean") {
             audio.active = p.active;
             if (!p.active && !p.delta) {
-              // Gate mouth closed cleanly during pauses; wipe queue immediately on reset/barge-in/TTS stop
-              audio.rms = 0;
-              audio.low = 0;
-              audio.mid = 0;
-              audio.high = 0;
+              audio.rms = 0; audio.low = 0; audio.mid = 0; audio.high = 0;
               if (p.reset || audio.source === "tts") {
-                lip.pendingBuf = "";
-                lip.timeline = [];
-                lip.timelineEndSec = 0;
-                lip.clockSec = 0;
-                lip.ttsStartedAt = 0;
+                lip.pendingBuf = ""; lip.timeline = []; lip.timelineEndSec = 0; lip.clockSec = 0; lip.ttsStartedAt = 0;
               }
             }
           }
-          if (typeof p.rms === "number") {
-            audio.rms = Math.max(0, Math.min(1, p.rms));
-            audio.lastAudioAt = performance.now();
-          }
+          if (typeof p.rms === "number") { audio.rms = Math.max(0, Math.min(1, p.rms)); audio.lastAudioAt = performance.now(); }
           if (typeof p.low === "number") audio.low = Math.max(0, Math.min(1, p.low));
           if (typeof p.mid === "number") audio.mid = Math.max(0, Math.min(1, p.mid));
           if (typeof p.high === "number") audio.high = Math.max(0, Math.min(1, p.high));
-
-          // Quick Voice (browser SpeechSynthesis) full-text timeline + PLL boundary sync
           if (p.source === "tts" && typeof p.text === "string" && p.text.trim()) {
             lip.speechId = p.speechId || `tts_${Date.now()}`;
             lip.timeline = buildSpeechTimeline(p.text, lip.pace);
             lip.timelineEndSec = lip.timeline[lip.timeline.length - 1]?.atSec || 0;
-            lip.ttsStartedAt = performance.now();
-            lip.ttsOffsetSec = 0;
-            lip.clockSec = 0;
-            audio.active = true;
+            lip.ttsStartedAt = performance.now(); lip.ttsOffsetSec = 0; lip.clockSec = 0; audio.active = true;
           }
           if (p.source === "tts" && typeof p.boundaryChar === "number" && lip.timeline.length > 0) {
             const targetFrame = lip.timeline.find((f) => f.charIndex >= p.boundaryChar);
@@ -725,88 +921,113 @@
               lip.ttsStartedAt = now;
             }
           }
-
-          // Gemini Live incremental transcript delta -> buffered word-level phoneme queue
           if (p.source !== "tts" && typeof p.delta === "string" && p.delta.length > 0) {
             if (p.speechId && p.speechId !== lip.speechId) {
-              // New turn/utterance: start fresh while preserving active audio envelope
-              lip.speechId = p.speechId;
-              lip.pendingBuf = "";
-              lip.charCursor = 0;
-              lip.timeline = [];
-              lip.timelineEndSec = 0;
-              lip.clockSec = 0;
+              lip.speechId = p.speechId; lip.pendingBuf = ""; lip.charCursor = 0;
+              lip.timeline = []; lip.timelineEndSec = 0; lip.clockSec = 0;
             }
-            audio.active = true;
-            lip.lastDeltaAt = performance.now();
-            lip.pendingBuf += p.delta;
-            // Flush complete words immediately (keeps Hindi/English dictionary matches accurate!)
+            audio.active = true; lip.lastDeltaAt = performance.now(); lip.pendingBuf += p.delta;
             const m = lip.pendingBuf.match(/^([\s\S]*[\s,.!?;:।])([\s\S]*)$/);
-            if (m) {
-              appendTokensToStreamTimeline(m[1]);
-              lip.pendingBuf = m[2];
-            }
+            if (m) { appendTokensToStreamTimeline(m[1]); lip.pendingBuf = m[2]; }
           }
         }
 
         // ------------------------------------------------------------------
-        // 4. Overlay Controls & IPC Wiring (all 5 controls preserved)
+        // 5. Controls & Double-Click Toggle (hidden by default!)
         // ------------------------------------------------------------------
         function send(action) {
-          if (window.holiOverlay?.sendAction) {
-            window.holiOverlay.sendAction(action);
-          }
+          if (window.holiOverlay?.sendAction) window.holiOverlay.sendAction(action);
         }
 
         const impulse = { surprise: 0, bounce: 0, hairToss: 0 };
         let transitionBlinkCount = 0;
         let lastMood = "happy";
         let hovered = false;
+        let clickTimer = null;
 
         avatarBtn.addEventListener("pointerenter", () => { hovered = true; });
         avatarBtn.addEventListener("pointerleave", () => { hovered = false; });
+
+        // Single click = toggle voice (debounced so double-click doesn't fire voice toggle!)
         avatarBtn.addEventListener("click", () => {
-          impulse.bounce = 0.72;
-          impulse.hairToss = 0.015;
-          send("toggle-voice");
+          if (clickTimer) clearTimeout(clickTimer);
+          clickTimer = setTimeout(() => {
+            clickTimer = null;
+            impulse.bounce = 0.68;
+            impulse.hairToss = 0.014;
+            send("toggle-voice");
+          }, 230);
         });
-        btnMic.addEventListener("click", () => {
-          impulse.bounce = 0.48;
-          send("toggle-voice");
+
+        // Double-click avatar = toggle bottom control bar visibility!
+        avatarBtn.addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+          controlsVisible = !controlsVisible;
+          controlsDock.classList.toggle("hidden", !controlsVisible);
+          if (!controlsVisible) {
+            studioOpen = false;
+            studioPanel.classList.add("hidden");
+            btnStudio.classList.remove("active-purple");
+          }
+          impulse.bounce = 0.42;
         });
+
+        btnMic.addEventListener("click", () => { impulse.bounce = 0.48; send("toggle-voice"); });
         btnCc.addEventListener("click", () => {
           ccEnabled = !ccEnabled;
           btnCc.classList.toggle("active-emerald", ccEnabled);
           if (!ccEnabled) captionBox.classList.add("hidden");
           send("toggle-captions");
         });
+        btnStudio.addEventListener("click", () => {
+          studioOpen = !studioOpen;
+          studioPanel.classList.toggle("hidden", !studioOpen);
+          btnStudio.classList.toggle("active-purple", studioOpen);
+        });
         btnExpand.addEventListener("click", () => send("open-main"));
         btnSettings.addEventListener("click", () => send("open-settings"));
         btnClose.addEventListener("click", () => send("hide-overlay"));
 
+        document.querySelectorAll("[data-size]").forEach((btn) => {
+          btn.addEventListener("click", () => applySizeMode(btn.dataset.size, true));
+        });
+        document.querySelectorAll("[data-ind]").forEach((btn) => {
+          btn.addEventListener("click", () => applyIndicatorMode(btn.dataset.ind));
+        });
+        document.querySelectorAll("[data-test-state]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            testStateOverride = btn.dataset.testState;
+            impulse.bounce = 0.45;
+            refreshStateVisuals(`Preview • ${EIGHT_STATES[testStateOverride]?.label || testStateOverride}`);
+          });
+        });
+        btnStateLive.addEventListener("click", () => {
+          testStateOverride = null;
+          refreshStateVisuals();
+        });
+
         function applyStatePayload(p) {
           if (!p) return;
-          if (p.state && STATES[p.state]) {
-            curState = p.state;
-            const meta = STATES[curState];
-            dot.style.background = meta.swatch;
-            dot.style.color = meta.swatch;
-            halo.style.setProperty("--halo-core", meta.haloCore);
-            halo.style.setProperty("--halo-edge", meta.haloEdge);
-          }
-          if (typeof p.label === "string" && p.label) {
-            label.textContent = p.label;
+          if (typeof p.errorText === "string" && p.errorText.trim()) showErrorToast(p.errorText);
+          if (p.state && STATE_ALIAS[p.state]) {
+            liveStateKey = STATE_ALIAS[p.state];
+            if (!testStateOverride) refreshStateVisuals(typeof p.label === "string" ? p.label : undefined);
+          } else if (typeof p.label === "string" && p.label && !testStateOverride) {
+            statusLabel.textContent = p.label;
           }
           if (typeof p.level === "number") {
             const clamped = Math.max(0, Math.min(1, p.level));
-            // Fallback envelope update only when no high-frequency lip packet just arrived
             if (performance.now() - audio.lastAudioAt > 200) {
-              audio.rms = audio.active ? clamped : clamped * 0.25;
+              audio.rms = audio.active ? clamped : 0;
+            }
+            if (performance.now() - audio.lastMicAt > 200) {
+              audio.micLevel = clamped;
             }
           }
           if (typeof p.micActive === "boolean") {
             micActive = p.micActive;
-            btnMic.classList.toggle("active-teal", micActive);
+            btnMic.classList.toggle("active-cyan", micActive);
           }
           if (typeof p.captionsEnabled === "boolean") {
             ccEnabled = p.captionsEnabled;
@@ -827,7 +1048,156 @@
         if (window.holiOverlay?.onLip) window.holiOverlay.onLip(handleLipPacket);
 
         // ------------------------------------------------------------------
-        // 5. Continuous Single-Portrait WebGL Muscle Rig (from HoliLivingAvatar.tsx)
+        // 6. Audio-Reactive Floating Particles Layer (from avt commit b923113)
+        //    43 strictly mirrored left/right pairs = 86 motes (15 base pairs)
+        // ------------------------------------------------------------------
+        function startParticlesOverlay() {
+          const ctx = particlesCanvas.getContext("2d");
+          if (!ctx) return;
+
+          const resize = () => {
+            const rect = particlesCanvas.getBoundingClientRect();
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            particlesCanvas.width = Math.max(128, Math.round(rect.width * dpr));
+            particlesCanvas.height = Math.max(128, Math.round(rect.height * dpr));
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          };
+          resize();
+          const ro = new ResizeObserver(resize);
+          ro.observe(particlesCanvas);
+
+          const MAX_PAIRS = 43;
+          const BASE_PAIRS = 15;
+          const motes = new Array(MAX_PAIRS * 2);
+          const spawnPair = (pairIdx, init = false) => {
+            const offsetX = (0.18 + Math.random() * 0.25) * (0.48 + Math.random() * 0.62);
+            const y = init ? 0.14 + Math.random() * 0.74 : 0.62 + Math.random() * 0.28;
+            const latSpeed = 0.008 + Math.random() * 0.016;
+            const vy = -(0.042 + Math.random() * 0.070);
+            const r = 1.3 + Math.random() * 2.7;
+            const maxLife = 2.8 + Math.random() * 2.8;
+            const life = init ? Math.random() * maxLife : 0;
+            const twinkleOffset = Math.random() * Math.PI * 2;
+            const bandThreshold = pairIdx < BASE_PAIRS ? 0 : (pairIdx - BASE_PAIRS) / Math.max(1, MAX_PAIRS - BASE_PAIRS);
+            motes[pairIdx * 2] = { x: 0.5 - offsetX, y, vx: -latSpeed, vy, r, life, maxLife, twinkleOffset, side: -1, bandThreshold };
+            motes[pairIdx * 2 + 1] = { x: 0.5 + offsetX, y, vx: latSpeed, vy, r, life, maxLife, twinkleOffset, side: 1, bandThreshold };
+          };
+          for (let p = 0; p < MAX_PAIRS; p++) spawnPair(p, true);
+
+          let fade = 1, smoothVol = 0, prevVol = 0, burstEnergy = 0;
+          let colR = 248, colG = 250, colB = 252;
+          let lastTs = performance.now();
+
+          const tick = (now) => {
+            const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+            lastTs = now;
+
+            const active = indicatorMode === "particles";
+            fade += ((active ? 1 : 0) - fade) * (1 - Math.exp(-dt * 4.5));
+
+            // Dynamic audio energy: use Holi's playback RMS when speaking, or user's live mic volume when listening!
+            const rawAudio = audio.active
+              ? Math.max(audio.smoothRms, audio.smoothMic * 0.85)
+              : Math.max(0, audio.smoothMic);
+            // Gentle preview breath when user explicitly tests states in Studio panel
+            const previewBoost =
+              testStateOverride && rawAudio < 0.05
+                ? (testStateOverride === "input" || testStateOverride === "processing" ? 0.34 + 0.16 * Math.sin(now * 0.005) : 0.18)
+                : 0;
+            const targetVol = Math.max(0, Math.min(1, Math.max(rawAudio, previewBoost)));
+            const rate = targetVol > smoothVol ? 1 - Math.exp(-dt * 18) : 1 - Math.exp(-dt * 5.2);
+            smoothVol += (targetVol - smoothVol) * rate;
+            const deltaVol = Math.max(0, smoothVol - prevVol);
+            prevVol = smoothVol;
+            burstEnergy = Math.max(burstEnergy * Math.exp(-dt * 5.5), Math.min(1, deltaVol * 14));
+
+            const rect = particlesCanvas.getBoundingClientRect();
+            const w = rect.width, h = rect.height;
+            ctx.clearRect(0, 0, w, h);
+
+            if (fade > 0.01 && w > 0 && h > 0) {
+              const sk = getActiveStateKey();
+              const meta = EIGHT_STATES[sk] || EIGHT_STATES.idle;
+              const pal = meta.rgb;
+
+              const baseSpeed =
+                sk === "processing" || sk === "analysis" ? 0.90 :
+                sk === "error" ? 1.05 :
+                sk === "success" ? 0.86 :
+                sk === "input" ? 0.78 :
+                sk === "warning" ? 0.70 :
+                sk === "standby" ? 0.56 : 0.60;
+              const speedMul = baseSpeed + smoothVol * 2.55 + burstEnergy * 0.85;
+              const intensityMul = 0.56 + smoothVol * 0.58 + burstEnergy * 0.28;
+              const radiusMul = 1.0 + smoothVol * 0.78 + burstEnergy * 0.32;
+              const swayAmp = 0.010 + smoothVol * 0.036;
+
+              colR += (pal[0] * 255 - colR) * (1 - Math.exp(-dt * 5.2));
+              colG += (pal[1] * 255 - colG) * (1 - Math.exp(-dt * 5.2));
+              colB += (pal[2] * 255 - colB) * (1 - Math.exp(-dt * 5.2));
+
+              const whiteLift = Math.min(0.55, smoothVol * 0.42 + burstEnergy * 0.22);
+              const cr = Math.round(colR + (255 - colR) * whiteLift);
+              const cg = Math.round(colG + (250 - colG) * whiteLift);
+              const cb = Math.round(colB + (255 - colB) * whiteLift);
+
+              ctx.save();
+              ctx.globalCompositeOperation = "lighter";
+
+              for (let p = 0; p < MAX_PAIRS; p++) {
+                const left = motes[p * 2];
+                const right = motes[p * 2 + 1];
+                const swirlBase = Math.sin(now * (0.0011 + smoothVol * 0.0022) + left.twinkleOffset) * swayAmp;
+                const radialMag = smoothVol * 0.028;
+
+                left.life += dt * speedMul;
+                right.life = left.life;
+                left.x += (left.vx - swirlBase - radialMag) * dt * speedMul;
+                right.x += (right.vx + swirlBase + radialMag) * dt * speedMul;
+                left.y += left.vy * dt * speedMul;
+                right.y = left.y;
+
+                if (left.life >= left.maxLife || left.y < 0.02 || left.x < -0.05 || right.x > 1.05) {
+                  spawnPair(p, false);
+                  continue;
+                }
+
+                let unlockAlpha = 1;
+                if (left.bandThreshold > 0) {
+                  unlockAlpha = Math.max(0, Math.min(1, (smoothVol - left.bandThreshold * 0.86) / 0.20));
+                  if (unlockAlpha <= 0.01) continue;
+                }
+
+                const env = Math.sin((left.life / left.maxLife) * Math.PI);
+                const twinkle = 0.62 + 0.38 * Math.sin(now * (0.0036 + smoothVol * 0.0085) + left.twinkleOffset);
+                const alpha = Math.min(1, env * twinkle * fade * unlockAlpha * intensityMul * 0.88);
+                if (alpha <= 0.01) continue;
+
+                const gr = left.r * (2.25 + (audio.active ? 0.35 : 0)) * radiusMul;
+                const py = left.y * h;
+
+                for (const m of [left, right]) {
+                  const px = m.x * w;
+                  const grad = ctx.createRadialGradient(px, py, 0, px, py, gr);
+                  grad.addColorStop(0, `rgba(255, 253, 255, ${Math.min(1, alpha * 1.05).toFixed(3)})`);
+                  grad.addColorStop(0.32, `rgba(${cr}, ${cg}, ${cb}, ${(alpha * 0.74).toFixed(3)})`);
+                  grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+                  ctx.fillStyle = grad;
+                  ctx.beginPath();
+                  ctx.arc(px, py, gr, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+              ctx.restore();
+            }
+
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }
+
+        // ------------------------------------------------------------------
+        // 7. Continuous Single-Portrait WebGL Muscle Rig + 5 Borderless Shaders
         // ------------------------------------------------------------------
         const VERTEX_SHADER_SRC = `
           attribute vec2 aUv;
@@ -850,7 +1220,6 @@
             float absX = abs(u - 0.5);
             vec2 p = aUv;
 
-            // STRICT rigid face/cheek/jaw/chin/neck protection
             float jawWidth = mix(0.176, 0.146, smoothstep(0.55, 0.66, v));
             float templeWidth = mix(0.164, jawWidth, smoothstep(0.24, 0.34, v));
             float hairOnlyX = smoothstep(templeWidth, templeWidth + 0.056, absX);
@@ -947,6 +1316,13 @@
           uniform float uSpeechIntensity;
           uniform float uSmile;
           uniform float uBlush;
+          uniform float uTime;
+          uniform float uIndTint;
+          uniform float uIndPulse;
+          uniform float uIndTemp;
+          uniform float uIndWave;
+          uniform vec3 uStatusCol;
+          uniform float uStatusEnergy;
           varying vec2 vUv;
 
           vec4 sampleEye(vec2 uv, vec2 center, float blink, float squint, float sideSign) {
@@ -994,15 +1370,12 @@
 
           void main() {
             vec2 uv = vUv;
-
-            // Eyebrows
             vec2 lbNorm = vec2((uv.x - 0.422) / 0.062, (uv.y - 0.376) / 0.032);
             float lbMask = 1.0 - smoothstep(0.45, 1.0, length(lbNorm));
             vec2 rbNorm = vec2((uv.x - 0.578) / 0.062, (uv.y - 0.376) / 0.032);
             float rbMask = 1.0 - smoothstep(0.45, 1.0, length(rbNorm));
             uv.y += lbMask * (uBrowL + (uv.x - 0.422) * uBrowTiltL) + rbMask * (uBrowR - (uv.x - 0.578) * uBrowTiltR);
 
-            // Multi-shape 3D lips + jaw + cheeks
             float effSmile = uSmile * (1.0 - max(uMouthRound * 0.82, uLipPress * 0.72));
             float cheekLift = uCheekShift;
             float cheekTuck = uMouthRound * 0.55;
@@ -1028,17 +1401,13 @@
             float sideAsym = (mx < 0.0) ? 1.05 : 0.95;
             float cornerFactor = smoothstep(0.20, 1.0, abs(mx));
             uv.y += lipZoneMask * cornerFactor * effSmile * 0.0076 * sideAsym;
-
-            float puckerCenter = (1.0 - smoothstep(0.0, 1.0, abs(mxRaw))) * uMouthRound;
-            uv.y += lipZoneMask * puckerCenter * 0.0018;
+            uv.y += lipZoneMask * (1.0 - smoothstep(0.0, 1.0, abs(mxRaw))) * uMouthRound * 0.0018;
 
             float gapShapeSq = max(0.0, 1.0 - mxRaw * mxRaw * mix(1.0, 1.04, uMouthRound));
             float roundProfile = sqrt(gapShapeSq) * (0.88 + 0.12 * gapShapeSq);
             float flatProfile = gapShapeSq * (0.58 + 0.42 * gapShapeSq);
             float apertureProfile = mix(flatProfile, roundProfile, uMouthRound);
-
-            float openScale = mix(0.0175, 0.0225, uMouthRound);
-            float openHalf = uMouthOpen * (1.0 - uLipPress * 0.88) * openScale * apertureProfile;
+            float openHalf = uMouthOpen * (1.0 - uLipPress * 0.88) * mix(0.0175, 0.0225, uMouthRound) * apertureProfile;
             float upperRatio = mix(0.30, 0.42, uMouthRound);
             float lowerRatio = mix(0.70, 0.58, uMouthRound);
             float upperEdge = seamY - openHalf * upperRatio;
@@ -1047,8 +1416,7 @@
             float jawXMask = 1.0 - smoothstep(0.042, 0.165, abs(vUv.x - 0.500));
             float jawYMask = smoothstep(0.552, 0.578, vUv.y) * (1.0 - smoothstep(0.625, 0.692, vUv.y));
             float jawShift = uJawDrop * 0.0128 * jawXMask * jawYMask;
-            float chinTaperMask = smoothstep(0.578, 0.640, vUv.y) * (1.0 - smoothstep(0.640, 0.695, vUv.y)) * jawXMask;
-            uv.x += (vUv.x - 0.500) * uJawDrop * 0.012 * chinTaperMask;
+            uv.x += (vUv.x - 0.500) * uJawDrop * 0.012 * smoothstep(0.578, 0.640, vUv.y) * (1.0 - smoothstep(0.640, 0.695, vUv.y)) * jawXMask;
 
             vec2 lipUv = uv;
             float lipSpanMask = 1.0 - smoothstep(0.52, 1.32, abs(mxRaw));
@@ -1056,118 +1424,109 @@
             float lowerLipMask = lipSpanMask * smoothstep(lowerEdge - 0.006, lowerEdge + 0.004, vUv.y) * (1.0 - smoothstep(0.594, 0.650, vUv.y));
             lipUv.y += upperLipMask * openHalf * upperRatio;
             lipUv.y -= (lowerLipMask * openHalf * lowerRatio * 0.78 + jawShift * 0.88);
-
-            float phiMask = (1.0 - smoothstep(0.0, 0.075, abs(vUv.x - 0.500))) * smoothstep(0.518, 0.540, vUv.y) * (1.0 - smoothstep(0.548, 0.566, vUv.y));
-            lipUv.y += phiMask * uSpeechIntensity * 0.0014 * (1.0 - uLipPress);
-
+            lipUv.y += (1.0 - smoothstep(0.0, 0.075, abs(vUv.x - 0.500))) * smoothstep(0.518, 0.540, vUv.y) * (1.0 - smoothstep(0.548, 0.566, vUv.y)) * uSpeechIntensity * 0.0014 * (1.0 - uLipPress);
             if (uLipPress > 0.02) {
               float pressZone = (1.0 - smoothstep(0.45, 1.18, abs(mxRaw))) * (1.0 - smoothstep(0.0, 0.026, abs(vUv.y - seamY)));
               lipUv.y = mix(lipUv.y, mix(lipUv.y, seamY, 0.28), pressZone * uLipPress);
             }
 
-            bool inLeftEye = (vUv.x > 0.358 && vUv.x < 0.486 && vUv.y > 0.390 && vUv.y < 0.474);
-            bool inRightEye = (vUv.x > 0.514 && vUv.x < 0.642 && vUv.y > 0.390 && vUv.y < 0.474);
             vec4 col;
-            if (inLeftEye) col = sampleEye(uv, vec2(0.422, 0.428), uBlinkL, uSquint, -1.0);
-            else if (inRightEye) col = sampleEye(uv, vec2(0.578, 0.428), uBlinkR, uSquint, 1.0);
-            else col = texture2D(uTex, lipUv);
+            if (vUv.x > 0.358 && vUv.x < 0.486 && vUv.y > 0.390 && vUv.y < 0.474)
+              col = sampleEye(uv, vec2(0.422, 0.428), uBlinkL, uSquint, -1.0);
+            else if (vUv.x > 0.514 && vUv.x < 0.642 && vUv.y > 0.390 && vUv.y < 0.474)
+              col = sampleEye(uv, vec2(0.578, 0.428), uBlinkR, uSquint, 1.0);
+            else
+              col = texture2D(uTex, lipUv);
 
             if ((uCheekShift > 0.01 || uJawDrop > 0.02) && vUv.y > 0.46 && vUv.y < 0.59) {
-              vec2 sL = vec2((vUv.x - 0.412) / 0.068, (vUv.y - 0.514) / 0.042);
-              vec2 sR = vec2((vUv.x - 0.588) / 0.068, (vUv.y - 0.514) / 0.042);
-              float gL = max(0.0, 1.0 - smoothstep(0.12, 1.0, length(sL)));
-              float gR = max(0.0, 1.0 - smoothstep(0.12, 1.0, length(sR)));
+              float gL = max(0.0, 1.0 - smoothstep(0.12, 1.0, length(vec2((vUv.x - 0.412) / 0.068, (vUv.y - 0.514) / 0.042))));
+              float gR = max(0.0, 1.0 - smoothstep(0.12, 1.0, length(vec2((vUv.x - 0.588) / 0.068, (vUv.y - 0.514) / 0.042))));
               col.rgb += vec3(0.96, 0.72, 0.66) * gL * uCheekShift * 0.052 * col.a;
               col.rgb += vec3(0.76, 0.64, 0.90) * gR * uCheekShift * 0.048 * col.a;
-              vec2 nL = vec2((vUv.x - 0.432) / 0.026, (vUv.y - 0.548) / 0.028);
-              vec2 nR = vec2((vUv.x - 0.568) / 0.026, (vUv.y - 0.548) / 0.028);
-              float naso = min(1.0, max(0.0, 1.0 - smoothstep(0.15, 1.0, length(nL))) + max(0.0, 1.0 - smoothstep(0.15, 1.0, length(nR))));
+              float naso = min(1.0, max(0.0, 1.0 - smoothstep(0.15, 1.0, length(vec2((vUv.x - 0.432) / 0.026, (vUv.y - 0.548) / 0.028)))) + max(0.0, 1.0 - smoothstep(0.15, 1.0, length(vec2((vUv.x - 0.568) / 0.026, (vUv.y - 0.548) / 0.028)))));
               col.rgb *= mix(1.0, 0.955, naso * (uCheekShift * 0.6 + uMouthRound * 0.35));
             }
-
             if (uJawDrop > 0.02 && vUv.y > 0.570 && vUv.y < 0.628 && abs(vUv.x - 0.500) < 0.095) {
               float chinCrease = (1.0 - smoothstep(0.0, 0.019, abs(vUv.y - (lowerEdge + 0.019)))) * (1.0 - smoothstep(0.018, 0.082, abs(vUv.x - 0.500)));
               col.rgb *= mix(1.0, 0.90, chinCrease * uJawDrop * 0.65);
             }
-
             if (uMouthRound > 0.04 && abs(mxRaw) < 1.38 && vUv.y > 0.522 && vUv.y < 0.616) {
-              float lightBias = clamp((vUv.x - 0.44) / 0.12, 0.0, 1.0);
-              vec3 rimCol = mix(vec3(0.95, 0.65, 0.67), vec3(0.76, 0.53, 0.74), lightBias) * col.a;
+              vec3 rimCol = mix(vec3(0.95, 0.65, 0.67), vec3(0.76, 0.53, 0.74), clamp((vUv.x - 0.44) / 0.12, 0.0, 1.0)) * col.a;
               float topRim = (1.0 - smoothstep(0.0, 0.010, abs(vUv.y - (upperEdge - 0.0046)))) * (1.0 - smoothstep(0.18, 1.06, abs(mxRaw)));
               float botRim = (1.0 - smoothstep(0.0, 0.011, abs(vUv.y - (lowerEdge + 0.0056)))) * (1.0 - smoothstep(0.18, 1.06, abs(mxRaw)));
               col.rgb = mix(col.rgb, rimCol, (topRim * 0.16 + botRim * 0.20) * uMouthRound);
-              float sidePucker = smoothstep(0.74, 1.05, abs(mxRaw)) * (1.0 - smoothstep(1.05, 1.36, abs(mxRaw))) * (1.0 - smoothstep(0.0, 0.022, abs(vUv.y - seamY)));
-              col.rgb *= mix(1.0, 0.90, sidePucker * uMouthRound * 0.75);
+              col.rgb *= mix(1.0, 0.90, smoothstep(0.74, 1.05, abs(mxRaw)) * (1.0 - smoothstep(1.05, 1.36, abs(mxRaw))) * (1.0 - smoothstep(0.0, 0.022, abs(vUv.y - seamY))) * uMouthRound * 0.75);
             }
-
             if (uLipPress > 0.04 && abs(mxRaw) < 0.98) {
               float seamLine = (1.0 - smoothstep(0.0, 0.0038, abs(vUv.y - seamY))) * (1.0 - smoothstep(0.58, 0.96, abs(mxRaw)));
               col.rgb = mix(col.rgb, vec3(0.36, 0.17, 0.21) * col.a, seamLine * uLipPress * 0.42);
             }
-
             if (openHalf > 0.0008 && abs(mxRaw) < 1.08 && vUv.y > upperEdge - 0.006 && vUv.y < lowerEdge + 0.006) {
               float bevelTop = (1.0 - smoothstep(0.0, 0.006, abs(vUv.y - upperEdge))) * (1.0 - smoothstep(0.62, 1.04, abs(mxRaw)));
               float bevelBot = (1.0 - smoothstep(0.0, 0.006, abs(vUv.y - lowerEdge))) * (1.0 - smoothstep(0.62, 1.04, abs(mxRaw)));
               col.rgb *= mix(1.0, 0.87, (bevelTop * 0.65 + bevelBot * 0.42) * smoothstep(0.0008, 0.0045, openHalf));
-
-              float insideTop = smoothstep(upperEdge - 0.0036, upperEdge + 0.0038, vUv.y);
-              float insideBot = 1.0 - smoothstep(lowerEdge - 0.0038, lowerEdge + 0.0036, vUv.y);
-              float insideHoriz = 1.0 - smoothstep(0.62, 1.00, abs(mxRaw));
-              float cavityAlpha = insideTop * insideBot * insideHoriz * smoothstep(0.0008, 0.0052, openHalf);
-
+              float cavityAlpha = smoothstep(upperEdge - 0.0036, upperEdge + 0.0038, vUv.y) * (1.0 - smoothstep(lowerEdge - 0.0038, lowerEdge + 0.0036, vUv.y)) * (1.0 - smoothstep(0.62, 1.00, abs(mxRaw))) * smoothstep(0.0008, 0.0052, openHalf);
               if (cavityAlpha > 0.001) {
                 float relY = clamp((vUv.y - upperEdge) / max(0.003, lowerEdge - upperEdge), 0.0, 1.0);
                 float lrGrad = clamp((vUv.x - 0.445) / 0.11, 0.0, 1.0);
-                vec3 deepBase = mix(vec3(0.28, 0.11, 0.13), vec3(0.20, 0.08, 0.14), lrGrad);
-                vec3 darkInner = mix(deepBase, vec3(0.12, 0.04, 0.07), uMouthRound * 0.68);
+                vec3 darkInner = mix(mix(vec3(0.28, 0.11, 0.13), vec3(0.20, 0.08, 0.14), lrGrad), vec3(0.12, 0.04, 0.07), uMouthRound * 0.68);
                 vec3 midInner = mix(mix(vec3(0.50, 0.21, 0.23), vec3(0.37, 0.16, 0.25), lrGrad), vec3(0.25, 0.09, 0.14), uMouthRound * 0.60);
                 vec3 cavity = mix(darkInner, midInner, smoothstep(0.16, 0.82, relY));
-
-                float archOffset = mxRaw * mxRaw * 0.10;
-                float tRelY = relY - archOffset;
-                float teethBandEnd = mix(0.32, 0.46, uTeethShow);
-                float teethBand = (1.0 - smoothstep(0.16, teethBandEnd, tRelY)) * smoothstep(0.04, 0.16, tRelY);
-                float teethWidth = 1.0 - smoothstep(0.42, 0.80, abs(mxRaw));
-                float teethStrength = smoothstep(0.06, 0.28, uMouthOpen) * uTeethShow * (1.0 - uMouthRound * 0.86);
-                vec3 teethWarm = mix(vec3(0.90, 0.82, 0.79), vec3(0.80, 0.74, 0.80), lrGrad);
-                vec3 teethCol = teethWarm * (0.96 + 0.04 * cos(mxRaw * 14.0)) * (1.0 - 0.30 * abs(mxRaw)) * mix(0.68, 1.0, smoothstep(0.05, 0.24, tRelY));
-                cavity = mix(cavity, teethCol, teethBand * teethWidth * teethStrength * 0.80);
-
-                float tongueShape = smoothstep(0.50, 0.92, relY) * (1.0 - smoothstep(0.0, 0.68, abs(mxRaw)));
-                vec3 tongueCol = mix(vec3(0.76, 0.39, 0.42), vec3(0.62, 0.31, 0.40), lrGrad);
-                cavity = mix(cavity, tongueCol, tongueShape * smoothstep(0.26, 0.62, uMouthOpen) * (1.0 - uMouthRound * 0.80) * 0.58);
-
-                cavity *= mix(0.58, 1.0, smoothstep(0.0, 0.26, relY));
-                cavity *= mix(0.70, 1.0, 1.0 - abs(mxRaw) * mix(0.48, 0.72, uMouthRound));
+                float tRelY = relY - mxRaw * mxRaw * 0.10;
+                float teethBand = (1.0 - smoothstep(0.16, mix(0.32, 0.46, uTeethShow), tRelY)) * smoothstep(0.04, 0.16, tRelY);
+                vec3 teethCol = mix(vec3(0.90, 0.82, 0.79), vec3(0.80, 0.74, 0.80), lrGrad) * (0.96 + 0.04 * cos(mxRaw * 14.0)) * (1.0 - 0.30 * abs(mxRaw)) * mix(0.68, 1.0, smoothstep(0.05, 0.24, tRelY));
+                cavity = mix(cavity, teethCol, teethBand * (1.0 - smoothstep(0.42, 0.80, abs(mxRaw))) * smoothstep(0.06, 0.28, uMouthOpen) * uTeethShow * (1.0 - uMouthRound * 0.86) * 0.80);
+                cavity = mix(cavity, mix(vec3(0.76, 0.39, 0.42), vec3(0.62, 0.31, 0.40), lrGrad), smoothstep(0.50, 0.92, relY) * (1.0 - smoothstep(0.0, 0.68, abs(mxRaw))) * smoothstep(0.26, 0.62, uMouthOpen) * (1.0 - uMouthRound * 0.80) * 0.58);
+                cavity *= mix(0.58, 1.0, smoothstep(0.0, 0.26, relY)) * mix(0.70, 1.0, 1.0 - abs(mxRaw) * mix(0.48, 0.72, uMouthRound));
                 col.rgb = mix(col.rgb, cavity * col.a, cavityAlpha);
               }
             }
-
             if (uBlush > 0.005) {
-              vec2 blL = vec2((vUv.x - 0.412) / 0.064, (vUv.y - 0.518) / 0.036);
-              vec2 blR = vec2((vUv.x - 0.588) / 0.064, (vUv.y - 0.518) / 0.036);
-              float bGlow = max(0.0, 1.0 - smoothstep(0.1, 1.0, length(blL))) + max(0.0, 1.0 - smoothstep(0.1, 1.0, length(blR)));
+              float bGlow = max(0.0, 1.0 - smoothstep(0.1, 1.0, length(vec2((vUv.x - 0.412) / 0.064, (vUv.y - 0.518) / 0.036)))) + max(0.0, 1.0 - smoothstep(0.1, 1.0, length(vec2((vUv.x - 0.588) / 0.064, (vUv.y - 0.518) / 0.036))));
               col.rgb = mix(col.rgb, mix(col.rgb, vec3(0.95, 0.42, 0.48) * col.a, 0.55), min(1.0, bGlow) * uBlush * 0.42 * col.a);
+            }
+
+            // Borderless 8-color status indicators integrated directly into Holi's light & material (from avt b923113)
+            if (col.a > 0.004) {
+              float facePreserve = smoothstep(0.60, 1.25, length(vec2((vUv.x - 0.500) / 0.145, (vUv.y - 0.485) / 0.145)));
+              float outerAura = 1.0 - smoothstep(0.35, 0.98, col.a);
+              if (uIndTint > 0.005) {
+                float tintAmt = uIndTint * (0.28 * mix(0.24, 0.58, facePreserve) + outerAura * 0.44) * (0.88 + 0.12 * sin(uTime * 1.4 - vUv.y * 3.0 + vUv.x * 1.5)) * (0.72 + 0.28 * uStatusEnergy);
+                col.rgb = mix(col.rgb, uStatusCol * col.a, clamp(tintAmt, 0.0, 0.62));
+              }
+              if (uIndPulse > 0.005) {
+                float pSpeed = mix(2.0, 4.2, uStatusEnergy);
+                float pulseWave = (0.5 + 0.5 * sin(uTime * pSpeed)) * 0.68 + (0.5 + 0.5 * sin(uTime * pSpeed * 0.5 + 0.9)) * 0.32;
+                float coreGlow = 1.0 - smoothstep(0.05, 1.0, length(vec2((vUv.x - 0.500) / 0.28, (vUv.y - 0.72) / 0.30)));
+                float hairCrownGlow = (1.0 - smoothstep(0.18, 0.54, vUv.y)) * (0.35 + 0.65 * facePreserve);
+                float internalAmt = uIndPulse * (coreGlow * 0.58 + hairCrownGlow * 0.30 + outerAura * (0.35 + 0.65 * pulseWave) * 0.46) * (0.30 + 0.70 * pulseWave);
+                col.rgb += uStatusCol * internalAmt * col.a * (0.52 + 0.24 * uStatusEnergy);
+              }
+              if (uIndTemp > 0.005) {
+                float luma = dot(col.rgb / max(0.001, col.a), vec3(0.299, 0.587, 0.114));
+                vec3 tempTarget = mix(uStatusCol * 0.85, mix(uStatusCol, vec3(1.0), 0.32), smoothstep(0.18, 0.92, luma));
+                float tempMix = uIndTemp * (0.28 + 0.34 * smoothstep(0.22, 0.88, luma)) * (0.82 + 0.18 * sin(uTime * 1.15 - vUv.x * 2.8 + vUv.y * 1.4));
+                col.rgb = mix(col.rgb, tempTarget * col.a, clamp(tempMix, 0.0, 0.58));
+                col.rgb += (uStatusCol - vec3(0.5)) * uIndTemp * facePreserve * 0.16 * col.a;
+              }
+              if (uIndWave > 0.005) {
+                float wSpeed = mix(1.4, 2.8, uStatusEnergy);
+                float curlOffset = sin(vUv.x * 7.5 + uTime * 0.9) * 0.055 + cos(vUv.x * 4.2 - uTime * 0.6) * 0.032;
+                float ribbon = smoothstep(0.25, 0.98, 0.5 + 0.5 * (sin((vUv.y + curlOffset) * 14.0 + uTime * wSpeed) * 0.65 + sin((vUv.y - curlOffset * 0.8) * 9.5 + uTime * wSpeed * 0.72 + 1.8) * 0.35));
+                float waveGlow = uIndWave * ribbon * clamp(mix(0.22, 0.88, facePreserve) + outerAura * 0.35, 0.0, 1.0) * (0.34 + 0.24 * uStatusEnergy);
+                col.rgb += mix(uStatusCol, vec3(1.0, 0.96, 0.98), 0.28) * waveGlow * col.a * 0.56;
+              }
             }
 
             if (col.a > 0.002) {
               float r = 0.012;
-              float nbrA = (
-                texture2D(uTex, vUv + vec2(-r, -r)).a +
-                texture2D(uTex, vUv + vec2( r, -r)).a +
-                texture2D(uTex, vUv + vec2(-r,  r)).a +
-                texture2D(uTex, vUv + vec2( r,  r)).a
-              ) * 0.25;
+              float nbrA = (texture2D(uTex, vUv + vec2(-r, -r)).a + texture2D(uTex, vUv + vec2(r, -r)).a + texture2D(uTex, vUv + vec2(-r, r)).a + texture2D(uTex, vUv + vec2(r, r)).a) * 0.25;
               float edgeMask = 1.0 - smoothstep(0.18, 0.94, nbrA);
-              float lightSide = clamp((vUv.x - 0.28) / 0.44, 0.0, 1.0);
-              vec3 featherTint = mix(vec3(0.98, 0.78, 0.76), vec3(0.84, 0.74, 0.98), lightSide);
+              vec3 featherTint = mix(vec3(0.98, 0.78, 0.76), vec3(0.84, 0.74, 0.98), clamp((vUv.x - 0.28) / 0.44, 0.0, 1.0));
               col.rgb = mix(col.rgb, featherTint * col.a, edgeMask * 0.48 * smoothstep(0.0, 0.45, col.a));
-              float featherAlpha = smoothstep(0.02, 0.76, min(col.a, nbrA * 0.85 + col.a * 0.25));
-              col *= mix(1.0, featherAlpha, edgeMask * 0.82);
+              col *= mix(1.0, smoothstep(0.02, 0.76, min(col.a, nbrA * 0.85 + col.a * 0.25)), edgeMask * 0.82);
             }
-
-            float bottomFade = 1.0 - smoothstep(0.72, 0.98, vUv.y);
-            col *= bottomFade;
+            col *= 1.0 - smoothstep(0.72, 0.98, vUv.y);
             gl_FragColor = col;
           }
         `;
@@ -1179,63 +1538,34 @@
           return 0.96 * (0.5 + 0.5 * Math.cos(((ph - 0.48) / 0.52) * Math.PI));
         }
         function stepSpring(s, target, stiffness, damping, dt) {
-          const acc = (target - s.v) * stiffness - s.vel * damping;
-          s.vel += acc * dt;
+          s.vel += ((target - s.v) * stiffness - s.vel * damping) * dt;
           s.v += s.vel * dt;
           return s.v;
         }
-        function catmullRom(p0, p1, p2, p3, t) {
-          const t2 = t * t, t3 = t2 * t;
-          return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
-        }
         function catmullRomClamped(p0, p1, p2, p3, t) {
-          const s = t * t * (3 - 2 * t);
-          const raw = catmullRom(p0, p1, p2, p3, s);
+          const s = t * t * (3 - 2 * t), t2 = s * s, t3 = t2 * s;
+          const raw = 0.5 * ((2 * p1) + (-p0 + p2) * s + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
           return Math.max(Math.min(p1, p2), Math.min(Math.max(p1, p2), raw));
         }
-        function smoothLerp(curr, target, rate, dt) {
-          return curr + (target - curr) * (1 - Math.exp(-dt * rate));
-        }
-        function smoothstep(e0, e1, x) {
-          const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-          return t * t * (3 - 2 * t);
-        }
-
+        function smoothLerp(curr, target, rate, dt) { return curr + (target - curr) * (1 - Math.exp(-dt * rate)); }
+        function smoothstep(e0, e1, x) { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
         function compileShader(gl, type, src) {
           const sh = gl.createShader(type);
           if (!sh) return null;
-          gl.shaderSource(sh, src);
-          gl.compileShader(sh);
-          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-            gl.deleteShader(sh);
-            return null;
-          }
+          gl.shaderSource(sh, src); gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { gl.deleteShader(sh); return null; }
           return sh;
         }
-
         function buildGridMesh(segments) {
-          const cols = segments + 1;
-          const vertices = new Float32Array(cols * cols * 2);
-          let vi = 0;
-          for (let y = 0; y <= segments; y++) {
-            const v = y / segments;
-            for (let x = 0; x <= segments; x++) {
-              vertices[vi++] = x / segments;
-              vertices[vi++] = v;
-            }
-          }
-          const indices = new Uint16Array(segments * segments * 6);
-          let ii = 0;
-          for (let y = 0; y < segments; y++) {
-            for (let x = 0; x < segments; x++) {
-              const tl = y * cols + x, tr = tl + 1, bl = tl + cols, br = bl + 1;
-              indices[ii++] = tl; indices[ii++] = bl; indices[ii++] = tr;
-              indices[ii++] = tr; indices[ii++] = bl; indices[ii++] = br;
-            }
+          const cols = segments + 1, vertices = new Float32Array(cols * cols * 2), indices = new Uint16Array(segments * segments * 6);
+          let vi = 0, ii = 0;
+          for (let y = 0; y <= segments; y++) for (let x = 0; x <= segments; x++) { vertices[vi++] = x / segments; vertices[vi++] = y / segments; }
+          for (let y = 0; y < segments; y++) for (let x = 0; x < segments; x++) {
+            const tl = y * cols + x, tr = tl + 1, bl = tl + cols, br = bl + 1;
+            indices[ii++] = tl; indices[ii++] = bl; indices[ii++] = tr; indices[ii++] = tr; indices[ii++] = bl; indices[ii++] = br;
           }
           return { vertices, indices };
         }
-
         function startCanvas2DFallback() {
           const ctx = canvas.getContext("2d");
           if (!ctx) return;
@@ -1252,12 +1582,10 @@
               ctx.clearRect(0, 0, W, H);
               const breath = Math.sin(t * 1.48) * 3.0;
               for (let i = 0; i < strips; i++) {
-                const v = (i + 0.5) / strips;
-                const sy = (i * srcSize) / strips;
+                const v = (i + 0.5) / strips, sy = (i * srcSize) / strips;
                 const dy = (i * H) / strips + (v > 0.72 ? breath * (1 - v) * 2.2 : breath * 0.45);
                 const w = Math.max(0, Math.min(1, (v - 0.12) / 0.48)) * Math.max(0, Math.min(1, (0.78 - v) / 0.08));
-                const swayL = (Math.sin(t * 1.6 - v * 7.5) * 9) * w;
-                const swayR = (Math.sin(t * 1.4 - v * 6.9 + 1.8) * 9) * w;
+                const swayL = Math.sin(t * 1.6 - v * 7.5) * 9 * w, swayR = Math.sin(t * 1.4 - v * 6.9 + 1.8) * 9 * w;
                 ctx.drawImage(img, 0, sy, srcSize * 0.31, srcSize / strips, swayL, dy, W * 0.31 - swayL, H / strips + 1);
                 ctx.drawImage(img, srcSize * 0.69, sy, srcSize * 0.31, srcSize / strips, W * 0.69, dy, W * 0.31 + swayR, H / strips + 1);
                 ctx.drawImage(img, srcSize * 0.30, sy, srcSize * 0.40, srcSize / strips, W * 0.30, dy, W * 0.40, H / strips + 1);
@@ -1276,9 +1604,7 @@
           if (!vert || !frag) { startCanvas2DFallback(); return; }
           const program = gl.createProgram();
           if (!program) { startCanvas2DFallback(); return; }
-          gl.attachShader(program, vert);
-          gl.attachShader(program, frag);
-          gl.linkProgram(program);
+          gl.attachShader(program, vert); gl.attachShader(program, frag); gl.linkProgram(program);
           if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { startCanvas2DFallback(); return; }
 
           gl.useProgram(program);
@@ -1287,17 +1613,10 @@
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
 
           const mesh = buildGridMesh(42);
-          const vbo = gl.createBuffer();
-          gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-          gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
-          const ibo = gl.createBuffer();
-          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+          const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+          const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
           const aUv = gl.getAttribLocation(program, "aUv");
-          if (aUv >= 0) {
-            gl.enableVertexAttribArray(aUv);
-            gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 8, 0);
-          }
+          if (aUv >= 0) { gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 8, 0); }
 
           const u = {};
           [
@@ -1305,6 +1624,7 @@
             "uHairLag","uHairFlare","uHairEnergy","uTex","uGaze","uBlinkL","uBlinkR","uSquint",
             "uBrowL","uBrowR","uBrowTiltL","uBrowTiltR","uMouthOpen","uMouthWidth","uMouthRound",
             "uLipPress","uTeethShow","uJawDrop","uCheekShift","uSpeechIntensity","uSmile","uBlush",
+            "uIndTint","uIndPulse","uIndTemp","uIndWave","uStatusCol","uStatusEnergy",
           ].forEach((name) => { u[name] = gl.getUniformLocation(program, name); });
           gl.uniform1i(u.uTex, 0);
 
@@ -1326,28 +1646,24 @@
           img.src = AVATAR_SRC;
 
           const resize = () => {
+            const rect = canvas.getBoundingClientRect();
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const dim = Math.max(256, Math.round(224 * dpr));
-            if (canvas.width !== dim || canvas.height !== dim) {
-              canvas.width = dim;
-              canvas.height = dim;
-            }
+            const dim = Math.max(256, Math.round(Math.max(rect.width, rect.height, 224) * dpr));
+            if (canvas.width !== dim || canvas.height !== dim) { canvas.width = dim; canvas.height = dim; }
             gl.viewport(0, 0, canvas.width, canvas.height);
           };
           resize();
-          window.addEventListener("resize", resize);
+          const ro = new ResizeObserver(resize);
+          ro.observe(canvas);
 
           const pointer = { x: 0, y: 0 };
           window.addEventListener("pointermove", (e) => {
             const rect = avatarBtn.getBoundingClientRect();
-            const cx = rect.left + rect.width / 2;
-            const cy = rect.top + rect.height * 0.44;
-            pointer.x = Math.max(-1, Math.min(1, (e.clientX - cx) / 180));
-            pointer.y = Math.max(-1, Math.min(1, (e.clientY - cy) / 180));
+            pointer.x = Math.max(-1, Math.min(1, (e.clientX - (rect.left + rect.width / 2)) / Math.max(160, rect.width * 0.85)));
+            pointer.y = Math.max(-1, Math.min(1, (e.clientY - (rect.top + rect.height * 0.44)) / Math.max(160, rect.height * 0.85)));
           }, { passive: true });
           document.addEventListener("pointerleave", () => { pointer.x = 0; pointer.y = 0; });
 
-          // Critically-damped muscle springs
           const mk = (v = 0) => ({ v, vel: 0 });
           const sBrowL = mk(0), sBrowR = mk(0), sBrowTiltL = mk(0), sBrowTiltR = mk(0);
           const sSquint = mk(0.25), sSmile = mk(0.42), sMouthOpen = mk(0), sMouthWidth = mk(0.16);
@@ -1355,40 +1671,35 @@
           const sCheekShift = mk(0), sIntensity = mk(0), sBlush = mk(0.12), sLidL = mk(0), sLidR = mk(0);
           const sGazeX = mk(0), sGazeY = mk(0), sHeadX = mk(0), sHeadY = mk(0), sHeadTilt = mk(0), sHeadScale = mk(1);
 
-          let blinkAmount = 0, blinkPhase = "open", blinkTimer = 2.4 + Math.random() * 2.4;
-          let seenTransitionBlink = 0;
+          let blinkAmount = 0, blinkPhase = "open", blinkTimer = 2.4 + Math.random() * 2.4, seenTransitionBlink = 0;
           let saccadeX = 0, saccadeY = 0, saccadeTimer = 1.6;
           let microTimer = 4.5 + Math.random() * 4.5, microAge = 99, microBrowPulse = 0, microSmilePulse = 0;
-          let thinkElapsed = 0, backchannelNod = 0;
-          let lookX = 0, lookY = 0, prevHeadX = 0, prevHeadY = 0, prevHeadTilt = 0;
-          let bodyX = 0, bodyY = 0, bodyTilt = 0;
-          let hairLagX = 0, hairVelX = 0, hairLagY = 0, hairVelY = 0, hairFlare = 0, hairEnergy = 1.05;
-          let nodImpulse = 0;
-          let simTime = Math.random() * 10;
-          let lastTs = performance.now();
+          let thinkElapsed = 0, backchannelNod = 0, lookX = 0, lookY = 0;
+          let prevHeadX = 0, prevHeadY = 0, prevHeadTilt = 0, bodyX = 0, bodyY = 0, bodyTilt = 0;
+          let hairLagX = 0, hairVelX = 0, hairLagY = 0, hairVelY = 0, hairFlare = 0, hairEnergy = 1.05, nodImpulse = 0;
+          let indTint = 0, indPulse = 0, indTemp = 0, indWave = 0, stR = 0.97, stG = 0.98, stB = 0.99, stEnergy = 0.34;
+          let simTime = Math.random() * 10, lastTs = performance.now();
 
           const animate = (now) => {
             const dt = Math.min(0.04, Math.max(0.001, (now - lastTs) / 1000));
             lastTs = now;
 
-            // Smooth live audio RMS & 3-band formant energies
             audio.smoothRms = smoothLerp(audio.smoothRms, audio.rms, audio.rms > audio.smoothRms ? 22 : 12, dt);
             audio.smoothLow = smoothLerp(audio.smoothLow, audio.low, 18, dt);
             audio.smoothMid = smoothLerp(audio.smoothMid, audio.mid, 18, dt);
             audio.smoothHigh = smoothLerp(audio.smoothHigh, audio.high, 18, dt);
+            audio.smoothMic = smoothLerp(audio.smoothMic, audio.micLevel, audio.micLevel > audio.smoothMic ? 18 : 6, dt);
 
-            // Auto-decay audio if main window stopped sending packets (>450ms)
             if (audio.source !== "tts" && audio.active && now - audio.lastAudioAt > 450) {
               audio.rms = smoothLerp(audio.rms, 0, 12, dt);
               if (audio.rms < 0.01 && now - lip.lastDeltaAt > 700) audio.active = false;
             }
-            // Flush trailing incomplete word fragment after 140ms pause
-            if (lip.pendingBuf.trim() && now - lip.lastDeltaAt > 140) {
-              flushPendingWordBuffer();
-            }
+            if (now - audio.lastMicAt > 450) audio.micLevel = smoothLerp(audio.micLevel, 0, 8, dt);
+            if (lip.pendingBuf.trim() && now - lip.lastDeltaAt > 140) flushPendingWordBuffer();
 
             const speakingNow = audio.active && (audio.source === "tts" || audio.smoothRms > 0.018 || lip.clockSec < lip.timelineEndSec);
-            const stateMeta = STATES[curState] || STATES.idle;
+            const activeSk = getActiveStateKey();
+            const stateMeta = EIGHT_STATES[activeSk] || EIGHT_STATES.idle;
             const mood = speakingNow ? "speaking" : stateMeta.mood;
             const pose = MOOD_POSES[mood] || MOOD_POSES.happy;
 
@@ -1399,24 +1710,21 @@
               lastMood = mood;
             }
 
-            // Soft reactive halo pulse
-            halo.style.transform = `scale(${(1 + audio.smoothRms * 0.14).toFixed(3)})`;
-            halo.style.opacity = String(Math.min(1, 0.56 + audio.smoothRms * 0.44).toFixed(3));
+            const haloLevel = Math.max(audio.smoothRms, audio.smoothMic * 0.75);
+            halo.style.transform = `scale(${(1 + haloLevel * 0.16).toFixed(3)})`;
+            halo.style.opacity = String(Math.min(1, 0.52 + haloLevel * 0.48).toFixed(3));
 
-            const timeRate = mood === "sleepy" ? 0.5 : mood === "excited" || mood === "surprised" ? 1.2 : 1.0;
-            simTime += dt * timeRate;
+            simTime += dt * (mood === "sleepy" ? 0.5 : mood === "excited" || mood === "surprised" ? 1.2 : 1.0);
 
             saccadeTimer -= dt;
             if (saccadeTimer <= 0) {
-              saccadeTimer = mood === "thinking" ? 0.9 + Math.random() * 1.1 : 1.4 + Math.random() * 2.1;
-              saccadeX = (Math.random() - 0.5) * 0.24;
+              saccadeTimer = mood === "thinking" || mood === "curious" ? 0.8 + Math.random() * 1.1 : 1.4 + Math.random() * 2.1;
+              saccadeX = (Math.random() - 0.5) * (mood === "curious" ? 0.34 : 0.24);
               saccadeY = (Math.random() - 0.5) * 0.16;
             }
-
             microTimer -= dt;
             if (microTimer <= 0 && !speakingNow && mood !== "sleepy") {
-              microTimer = 6.0 + Math.random() * 5.5;
-              microAge = 0;
+              microTimer = 6.0 + Math.random() * 5.5; microAge = 0;
               microBrowPulse = (Math.random() < 0.65 ? 1 : -0.6) * 0.0032;
               microSmilePulse = Math.random() < 0.7 ? 0.14 : -0.06;
             }
@@ -1426,60 +1734,35 @@
             if (mood === "thinking") {
               thinkElapsed += dt;
               if (thinkElapsed > 1.4) backchannelNod = Math.sin((thinkElapsed - 1.4) * 3.8) * Math.exp(-(thinkElapsed - 1.4) * 1.6) * 0.008;
-            } else {
-              thinkElapsed = 0;
-              backchannelNod *= Math.pow(0.05, dt);
-            }
+            } else { thinkElapsed = 0; backchannelNod *= Math.pow(0.05, dt); }
 
             if (transitionBlinkCount !== seenTransitionBlink) {
               seenTransitionBlink = transitionBlinkCount;
               if (blinkPhase === "open" && pose.baseLidR < 0.5 && pose.baseLidL < 0.5) blinkPhase = "closing";
             }
             if (pose.baseLidR > 0.7 || pose.baseLidL > 0.7) {
-              blinkAmount = Math.max(0, blinkAmount - dt * 8);
-              blinkPhase = "open";
-              blinkTimer = 2.8 + Math.random() * 2.2;
-            } else if (blinkPhase === "open") {
-              blinkTimer -= dt;
-              if (blinkTimer <= 0) blinkPhase = "closing";
-            } else if (blinkPhase === "closing") {
-              blinkAmount = Math.min(1, blinkAmount + dt * 13.0);
-              if (blinkAmount >= 1) { blinkPhase = "hold"; blinkTimer = 0.042; }
-            } else if (blinkPhase === "hold") {
-              blinkTimer -= dt;
-              if (blinkTimer <= 0) blinkPhase = "opening";
-            } else {
+              blinkAmount = Math.max(0, blinkAmount - dt * 8); blinkPhase = "open"; blinkTimer = 2.8 + Math.random() * 2.2;
+            } else if (blinkPhase === "open") { blinkTimer -= dt; if (blinkTimer <= 0) blinkPhase = "closing"; }
+            else if (blinkPhase === "closing") { blinkAmount = Math.min(1, blinkAmount + dt * 13.0); if (blinkAmount >= 1) { blinkPhase = "hold"; blinkTimer = 0.042; } }
+            else if (blinkPhase === "hold") { blinkTimer -= dt; if (blinkTimer <= 0) blinkPhase = "opening"; }
+            else {
               blinkAmount = Math.max(0, blinkAmount - dt * 8.6);
               if (blinkAmount <= 0.004) {
-                blinkAmount = 0;
-                blinkPhase = "open";
-                const baseWait = mood === "listening" ? 4.4 : speakingNow ? 2.8 : 3.4;
-                blinkTimer = Math.random() < 0.17 ? 0.27 : baseWait + Math.random() * 2.4;
+                blinkAmount = 0; blinkPhase = "open";
+                blinkTimer = Math.random() < 0.17 ? 0.27 : (mood === "listening" ? 4.4 : speakingNow ? 2.8 : 3.4) + Math.random() * 2.4;
               }
             }
 
-            // --------------------------------------------------------------
-            // Dual-locked phoneme + audio formant lip-sync fusion
-            // --------------------------------------------------------------
             let speechOpenTarget = 0, speechWidthTarget = 0, speechRoundTarget = 0;
             let speechPressTarget = 0, speechTeethTarget = 0, speechSmileRelaxTarget = 0;
             let speechIntensityTarget = 0, speechBrowLift = 0, targetNod = 0;
-
             if (speakingNow) {
               const tl = lip.timeline;
               const voiced = audio.source === "tts" || audio.smoothRms > 0.032;
               const backlog = lip.timelineEndSec - lip.clockSec;
+              if (audio.source === "tts") lip.clockSec = lip.ttsStartedAt > 0 ? Math.max(0, (now - lip.ttsStartedAt) / 1000 + lip.ttsOffsetSec) : 0;
+              else if (tl.length > 0 && voiced) lip.clockSec = Math.min(lip.timelineEndSec, lip.clockSec + dt * (backlog > 0.75 ? 1.32 : backlog > 0.35 ? 1.10 : backlog < 0.10 ? 0.78 : 1.0));
 
-              // Advance streaming phoneme clock locked to real audio activity
-              if (audio.source === "tts") {
-                lip.clockSec = lip.ttsStartedAt > 0 ? Math.max(0, (now - lip.ttsStartedAt) / 1000 + lip.ttsOffsetSec) : 0;
-              } else if (tl.length > 0 && voiced) {
-                // Smooth catch-up pacing so streaming queue never drifts behind or races ahead of Gemini audio
-                const speedAdj = backlog > 0.75 ? 1.32 : backlog > 0.35 ? 1.10 : backlog < 0.10 ? 0.78 : 1.0;
-                lip.clockSec = Math.min(lip.timelineEndSec, lip.clockSec + dt * speedAdj);
-              }
-
-              // Real-time spectral formant target (always ready, even before transcript arrives!)
               const fOpen = Math.max(0, Math.min(0.88, (audio.smoothRms - 0.020) * 1.45 + audio.smoothMid * 0.42 + audio.smoothLow * 0.22));
               const fRound = Math.max(0, Math.min(0.85, (audio.smoothLow - audio.smoothHigh * 0.72) * 1.45));
               const fWidth = Math.max(-0.82, Math.min(0.80, (audio.smoothHigh - audio.smoothLow * 0.55) * 1.40 - fRound * 0.62));
@@ -1489,36 +1772,17 @@
 
               if (tl.length > 0 && (audio.source === "tts" || backlog > 0.015)) {
                 let idx = tl.length - 1;
-                for (let i = 0; i < tl.length - 1; i++) {
-                  if (tl[i + 1].atSec > lip.clockSec) { idx = i; break; }
-                }
-                const f0 = tl[Math.max(0, idx - 1)];
-                const f1 = tl[idx];
-                const f2 = tl[Math.min(tl.length - 1, idx + 1)];
-                const f3 = tl[Math.min(tl.length - 1, idx + 2)];
-                const span = Math.max(0.018, f2.atSec - f1.atSec);
-                const uT = Math.max(0, Math.min(1, (lip.clockSec - f1.atSec) / span));
+                for (let i = 0; i < tl.length - 1; i++) if (tl[i + 1].atSec > lip.clockSec) { idx = i; break; }
+                const f0 = tl[Math.max(0, idx - 1)], f1 = tl[idx], f2 = tl[Math.min(tl.length - 1, idx + 1)], f3 = tl[Math.min(tl.length - 1, idx + 2)];
+                const uT = Math.max(0, Math.min(1, (lip.clockSec - f1.atSec) / Math.max(0.018, f2.atSec - f1.atSec)));
                 const cr = (fn, lo, hi) => Math.max(lo, Math.min(hi, catmullRomClamped(fn(f0), fn(f1), fn(f2), fn(f3), uT)));
-
-                const pOpen = cr((f) => f.openness, 0, 1);
-                const pWidth = cr((f) => f.width, -1, 1);
-                const pRound = cr((f) => f.round, 0, 1);
-                const pPress = cr((f) => f.lipPress, 0, 1);
-                const pTeeth = cr((f) => f.teeth, 0, 1);
-                const pRelax = cr((f) => f.smileRelax, 0, 1);
-                const pInt = cr((f) => f.intensity, 0, 1);
-                const pNod = cr((f) => f.nod, 0, 1);
-
+                const pOpen = cr((f) => f.openness, 0, 1), pWidth = cr((f) => f.width, -1, 1), pRound = cr((f) => f.round, 0, 1);
+                const pPress = cr((f) => f.lipPress, 0, 1), pTeeth = cr((f) => f.teeth, 0, 1), pRelax = cr((f) => f.smileRelax, 0, 1);
+                const pInt = cr((f) => f.intensity, 0, 1), pNod = cr((f) => f.nod, 0, 1);
                 if (audio.source === "tts") {
-                  speechOpenTarget = pOpen;
-                  speechWidthTarget = pWidth;
-                  speechRoundTarget = pRound;
-                  speechPressTarget = pPress;
-                  speechTeethTarget = pTeeth;
-                  speechSmileRelaxTarget = pRelax;
-                  speechIntensityTarget = pInt;
+                  speechOpenTarget = pOpen; speechWidthTarget = pWidth; speechRoundTarget = pRound;
+                  speechPressTarget = pPress; speechTeethTarget = pTeeth; speechSmileRelaxTarget = pRelax; speechIntensityTarget = pInt;
                 } else {
-                  // Gate phoneme openness with real 24 kHz audio RMS so lips never flap during pauses!
                   const gate = smoothstep(0.015, 0.088, audio.smoothRms);
                   const envBoost = 0.42 + 0.78 * Math.min(1, audio.smoothRms * 1.6);
                   speechOpenTarget = Math.min(0.95, pOpen * envBoost * gate + fOpen * 0.24 * (1 - pPress));
@@ -1532,17 +1796,10 @@
                 speechBrowLift = pNod * 0.0032 + speechIntensityTarget * 0.0014;
                 targetNod = pNod * 0.65 + speechIntensityTarget * 0.22;
               } else {
-                // Pure audio formant fallback (instant response on first syllable before transcript arrives!)
                 const gate = smoothstep(0.018, 0.085, audio.smoothRms);
-                speechOpenTarget = fOpen * gate;
-                speechWidthTarget = fWidth;
-                speechRoundTarget = fRound;
-                speechPressTarget = 0;
-                speechTeethTarget = fTeeth;
-                speechSmileRelaxTarget = fRelax;
-                speechIntensityTarget = fInt * gate;
-                speechBrowLift = speechIntensityTarget * 0.0024;
-                targetNod = speechIntensityTarget * 0.30;
+                speechOpenTarget = fOpen * gate; speechWidthTarget = fWidth; speechRoundTarget = fRound;
+                speechTeethTarget = fTeeth; speechSmileRelaxTarget = fRelax; speechIntensityTarget = fInt * gate;
+                speechBrowLift = speechIntensityTarget * 0.0024; targetNod = speechIntensityTarget * 0.30;
               }
             }
 
@@ -1550,17 +1807,13 @@
             impulse.bounce = Math.max(0, impulse.bounce - dt * 2.7);
             impulse.hairToss *= Math.pow(0.08, dt);
 
-            const hoverBrow = hovered ? 0.003 : 0;
-            const hoverSmile = hovered ? 0.12 : 0;
-            const browL = stepSpring(sBrowL, pose.browL + hoverBrow + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv, 78, 17.5, dt);
-            const browR = stepSpring(sBrowR, pose.browR + hoverBrow + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv * 0.86, 72, 16.8, dt);
+            const browL = stepSpring(sBrowL, pose.browL + (hovered ? 0.003 : 0) + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv, 78, 17.5, dt);
+            const browR = stepSpring(sBrowR, pose.browR + (hovered ? 0.003 : 0) + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv * 0.86, 72, 16.8, dt);
             const browTiltL = stepSpring(sBrowTiltL, pose.browTiltL, 76, 17, dt);
             const browTiltR = stepSpring(sBrowTiltR, pose.browTiltR, 72, 16.5, dt);
             const squint = stepSpring(sSquint, Math.min(1, pose.squint + blinkAmount * 0.18 + (speakingNow ? speechIntensityTarget * 0.10 : 0)), 74, 17, dt);
-
-            const baseSmile = Math.min(1, pose.smile + hoverSmile + microSmilePulse * microEnv);
-            const smileTarget = speakingNow ? baseSmile * (1 - speechSmileRelaxTarget * 0.82) : baseSmile;
-            const smile = stepSpring(sSmile, smileTarget, speakingNow && speechSmileRelaxTarget > 0.3 ? 82 : smileTarget > sSmile.v ? 58 : 42, 16.2, dt);
+            const baseSmile = Math.min(1, pose.smile + (hovered ? 0.12 : 0) + microSmilePulse * microEnv);
+            const smile = stepSpring(sSmile, speakingNow ? baseSmile * (1 - speechSmileRelaxTarget * 0.82) : baseSmile, 64, 16.2, dt);
             const blush = stepSpring(sBlush, pose.blush, pose.blush > sBlush.v ? 38 : 22, 12, dt);
 
             const rawOpen = speakingNow ? speechOpenTarget : pose.mouthOpenBase;
@@ -1584,8 +1837,7 @@
             const lidR = Math.max(0, Math.min(1, stepSpring(sLidR, Math.max(pose.baseLidR, blinkAmount), 380, 30, dt)));
 
             const followRate = 1 - Math.exp(-dt * 5.2);
-            lookX += (pointer.x - lookX) * followRate;
-            lookY += (pointer.y - lookY) * followRate;
+            lookX += (pointer.x - lookX) * followRate; lookY += (pointer.y - lookY) * followRate;
             const gazeX = stepSpring(sGazeX, Math.max(-1, Math.min(1, lookX * 0.72 + pose.gazeX + saccadeX)), 165, 19, dt);
             const gazeY = stepSpring(sGazeY, Math.max(-1, Math.min(1, lookY * 0.65 + pose.gazeY + saccadeY)), 165, 19, dt);
 
@@ -1596,12 +1848,9 @@
             const breath = sampleBreath(simTime, mood === "sleepy" ? 6.0 : speakingNow ? 3.5 : 4.25) * (mood === "sleepy" ? 0.75 : 1.0);
 
             nodImpulse += (targetNod - nodImpulse) * (1 - Math.exp(-dt * 8));
-            const nodY = (speakingNow ? nodImpulse * 0.0075 + Math.sin(simTime * 3.1) * 0.0022 : 0) + backchannelNod;
-            const nodTilt = speakingNow ? Math.sin(simTime * 1.9) * 0.018 + nodImpulse * 0.013 : 0;
-
             const headX = stepSpring(sHeadX, lookX * 0.014 + idleX, 62, 12, dt);
-            const headY = stepSpring(sHeadY, lookY * 0.0085 + idleY + pose.headY + nodY - impulse.surprise * 0.015 - Math.sin(impulse.bounce * Math.PI) * 0.008, 62, 12, dt);
-            const headTilt = stepSpring(sHeadTilt, lookX * 0.056 + pose.headTilt + idleTilt + nodTilt, 58, 12, dt);
+            const headY = stepSpring(sHeadY, lookY * 0.0085 + idleY + pose.headY + (speakingNow ? nodImpulse * 0.0075 + Math.sin(simTime * 3.1) * 0.0022 : 0) + backchannelNod - impulse.surprise * 0.015 - Math.sin(impulse.bounce * Math.PI) * 0.008, 62, 12, dt);
+            const headTilt = stepSpring(sHeadTilt, lookX * 0.056 + pose.headTilt + idleTilt + (speakingNow ? Math.sin(simTime * 1.9) * 0.018 + nodImpulse * 0.013 : 0), 58, 12, dt);
             const headScale = stepSpring(sHeadScale, pose.headScale + (hovered ? 0.012 : 0) + impulse.surprise * 0.014 + Math.sin(impulse.bounce * Math.PI) * 0.010, 75, 14, dt);
 
             const bodyRate = 1 - Math.exp(-dt * 3.8);
@@ -1617,6 +1866,16 @@
             hairLagY = Math.max(-0.032, Math.min(0.032, hairLagY + hairVelY * dt));
             hairFlare += (impulse.hairToss + Math.abs(headVTilt) * 0.005 - hairFlare) * (1 - Math.exp(-dt * 8));
             hairEnergy += ((mood === "sleepy" ? 0.82 : speakingNow ? 1.2 : hovered ? 1.15 : 1.05) - hairEnergy) * (1 - Math.exp(-dt * 3.5));
+
+            // Smooth borderless shader indicator blends
+            indTint = smoothLerp(indTint, indicatorMode === "tint" ? 1 : 0, 5.5, dt);
+            indPulse = smoothLerp(indPulse, indicatorMode === "pulse" ? 1 : 0, 5.5, dt);
+            indTemp = smoothLerp(indTemp, indicatorMode === "temperature" ? 1 : 0, 4.8, dt);
+            indWave = smoothLerp(indWave, indicatorMode === "wave" ? 1 : 0, 5.2, dt);
+            stR = smoothLerp(stR, stateMeta.rgb[0], 4.8, dt);
+            stG = smoothLerp(stG, stateMeta.rgb[1], 4.8, dt);
+            stB = smoothLerp(stB, stateMeta.rgb[2], 4.8, dt);
+            stEnergy = smoothLerp(stEnergy, Math.min(1, stateMeta.energy + haloLevel * 0.32), 4.5, dt);
 
             if (texReady) {
               gl.clearColor(0, 0, 0, 0);
@@ -1651,6 +1910,12 @@
               gl.uniform1f(u.uSpeechIntensity, speechIntensity);
               gl.uniform1f(u.uSmile, smile);
               gl.uniform1f(u.uBlush, blush);
+              gl.uniform1f(u.uIndTint, indTint);
+              gl.uniform1f(u.uIndPulse, indPulse);
+              gl.uniform1f(u.uIndTemp, indTemp);
+              gl.uniform1f(u.uIndWave, indWave);
+              gl.uniform3f(u.uStatusCol, stR, stG, stB);
+              gl.uniform1f(u.uStatusEnergy, stEnergy);
               gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
             }
 
@@ -1666,6 +1931,7 @@
           requestAnimationFrame(animate);
         }
 
+        startParticlesOverlay();
         if (AVATAR_SRC) startWebGLRig();
       })();
     </script>

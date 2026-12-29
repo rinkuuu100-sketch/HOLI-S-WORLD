@@ -10,6 +10,7 @@ out-of-the-box with ZERO extra native addon requirements.
 from __future__ import annotations
 
 import base64
+import difflib
 import io
 import os
 import re
@@ -225,6 +226,74 @@ def win32_press_hotkey(keys_expr: str) -> bool:
 
 
 LAST_CAPTURED_RECT: dict[str, int] = {"left": 0, "top": 0, "width": 1280, "height": 720}
+
+
+def _set_last_captured_rect(rect: dict[str, int] | None) -> None:
+    global LAST_CAPTURED_RECT
+    if rect and int(rect.get("width", 0)) > 10 and int(rect.get("height", 0)) > 10:
+        LAST_CAPTURED_RECT = {
+            "left": int(rect.get("left", 0)),
+            "top": int(rect.get("top", 0)),
+            "width": int(rect.get("width", 1280)),
+            "height": int(rect.get("height", 720)),
+        }
+
+
+_ROLE_ALIASES: dict[str, tuple[str, ...]] = {
+    "search": ("edit", "combobox"),
+    "search bar": ("edit", "combobox"),
+    "search box": ("edit", "combobox"),
+    "address bar": ("edit", "combobox"),
+    "input": ("edit", "combobox", "document"),
+    "text box": ("edit", "document"),
+    "button": ("button", "splitbutton"),
+    "btn": ("button", "splitbutton"),
+    "menu": ("menuitem", "menubar"),
+    "tab": ("tabitem",),
+    "link": ("hyperlink",),
+    "checkbox": ("checkbox",),
+    "dropdown": ("combobox",),
+}
+
+
+def _score_element_match(el: Any, query: str) -> float:
+    """Score how well a GroundedElement matches a natural-language label/role query (0.0..1.0)."""
+    q = (query or "").strip().lower()
+    if not q:
+        return 0.5
+    label = str(getattr(el, "label", "") or "").strip().lower()
+    role = str(getattr(el, "role", "") or "").strip().lower()
+    anchor = str(getattr(el, "anchor_text", "") or "").strip().lower()
+    haystack = f"{label} {role} {anchor}".strip()
+
+    if label == q:
+        return 1.0
+    if label.startswith(q):
+        return 0.94
+    if q in label:
+        return 0.88
+    anchor_score = 0.78 if q in anchor else 0.0
+
+    role_boost = 0.0
+    for alias, target_roles in _ROLE_ALIASES.items():
+        if alias in q and role in target_roles:
+            role_boost = 0.34
+            if any(k in haystack for k in ("search", "url", "find", "address", "query", "खोज")):
+                role_boost += 0.28
+            break
+
+    q_tokens = [t for t in re.split(r"[\s_\-]+", q) if len(t) >= 2 and t not in {"the", "bar", "box", "button", "btn", "click", "on", "open"}]
+    if q_tokens:
+        hits = sum(1 for t in q_tokens if t in haystack)
+        token_score = (hits / len(q_tokens)) * 0.72
+    else:
+        token_score = 0.0
+
+    fuzzy = max(
+        difflib.SequenceMatcher(None, q, label).ratio() if label else 0.0,
+        difflib.SequenceMatcher(None, q, role).ratio() if role else 0.0,
+    )
+    return min(0.99, max(anchor_score, token_score, fuzzy * 0.82) + role_boost)
 
 
 def capture_jpeg_b64(max_width: int = 1024, quality: int = 62, allow_synthetic: bool = True) -> tuple[str, int, int, bool]:
@@ -646,12 +715,18 @@ class LivePCActionExecutor:
                 if self.parser is None:
                     return {"ok": False, "tool": name, "error": "Grounding parser not attached"}
                 parsed = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
+                _set_last_captured_rect(getattr(self.parser, "last_monitor_rect", None))
                 self._last_elements = list(parsed.elements)
-                matched = [
-                    el
-                    for el in parsed.elements
-                    if not q or q in el.label.lower() or q in el.role.lower() or q in el.anchor_text.lower()
-                ]
+                if q:
+                    scored_matches = [
+                        (_score_element_match(el, q), el)
+                        for el in parsed.elements
+                    ]
+                    scored_matches = [(sc, el) for sc, el in scored_matches if sc >= 0.40]
+                    scored_matches.sort(key=lambda item: (-item[0], 0 if item[1].source == "uia" else 1))
+                    matched = [el for _, el in scored_matches]
+                else:
+                    matched = list(parsed.elements)
                 summary = [
                     {
                         "id": el.id,
@@ -672,6 +747,7 @@ class LivePCActionExecutor:
                     "tool": name,
                     "count": len(summary),
                     "elements": summary,
+                    "monitor_rect": dict(LAST_CAPTURED_RECT),
                     "message": short_txt or "No matching UI elements found",
                 }
 
@@ -681,32 +757,50 @@ class LivePCActionExecutor:
                 button = str(args.get("button", "left")).lower()
                 double = bool(args.get("double", False))
 
-                if not self._last_elements and self.parser is not None:
-                    parsed = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
-                    self._last_elements = list(parsed.elements)
+                async def _refresh_elements() -> None:
+                    if self.parser is None:
+                        return
+                    parsed_now = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
+                    _set_last_captured_rect(getattr(self.parser, "last_monitor_rect", None))
+                    self._last_elements = list(parsed_now.elements)
 
-                target = None
-                if eid is not None:
-                    target = next((el for el in self._last_elements if el.id == int(eid)), None)
-                if target is None and label_q:
-                    # Prefer exact case-insensitive match, then substring match, preferring UIA over visual region
-                    exact = [el for el in self._last_elements if el.label.strip().lower() == label_q]
-                    partial = [el for el in self._last_elements if label_q in el.label.lower() or label_q in el.anchor_text.lower()]
-                    candidates = exact or partial
-                    if candidates:
-                        candidates.sort(key=lambda e: (0 if e.source == "uia" else 1, -e.confidence))
-                        target = candidates[0]
+                def _pick_target() -> Any:
+                    if eid is not None:
+                        found = next((el for el in self._last_elements if el.id == int(eid)), None)
+                        if found is not None:
+                            return found
+                    if label_q:
+                        scored_cands = [
+                            (_score_element_match(el, label_q), el)
+                            for el in self._last_elements
+                        ]
+                        scored_cands = [(sc, el) for sc, el in scored_cands if sc >= 0.48]
+                        if scored_cands:
+                            scored_cands.sort(key=lambda item: (-item[0], 0 if item[1].source == "uia" else 1, -item[1].confidence))
+                            return scored_cands[0][1]
+                    return None
+
+                if not self._last_elements:
+                    await _refresh_elements()
+
+                target = _pick_target()
+                # If stale cache missed (e.g., new menu/tab opened), re-parse fresh screen once before failing
+                if target is None and self.parser is not None:
+                    await _refresh_elements()
+                    target = _pick_target()
 
                 if target is None:
+                    hints = ", ".join(f"[{el.id}] {el.label}" for el in self._last_elements[:6])
+                    hint_msg = f" Visible elements: {hints}" if hints else ""
                     return {
                         "ok": False,
                         "tool": name,
-                        "error": f"UI element not found (id={eid}, label='{label_q}'). Call inspect_screen_elements first.",
+                        "error": f"UI element not found (id={eid}, label='{label_q}').{hint_msg}",
                     }
 
                 rect = dict(LAST_CAPTURED_RECT) if LAST_CAPTURED_RECT.get("width", 0) > 10 else get_primary_monitor_rect()
                 cx, cy = target.bbox.center
-                # Account for multi-monitor non-zero origin
+                # target.bbox is now strictly monitor-local, so adding monitor origin gives exact physical desktop px
                 px, py = rect.get("left", 0) + cx, rect.get("top", 0) + cy
                 if is_sandbox or not _IS_WIN:
                     return {
@@ -715,22 +809,31 @@ class LivePCActionExecutor:
                         "tool": name,
                         "element_id": target.id,
                         "label": target.label,
+                        "role": target.role,
                         "source": target.source,
                         "px": px,
                         "py": py,
+                        "monitor_rect": rect,
                         "message": f"Simulated click on [{target.id}] '{target.label}' ({target.source}) at ({px}, {py})",
                     }
                 act = "right_click" if button == "right" else ("double_click" if double else "click")
                 res = await self.driver.execute(act, {"x": px, "y": py}, backend=ExecutionBackend.LOCAL_WINDOWS)
+                ok = res.get("status") == "ok"
                 return {
-                    "ok": res.get("status") == "ok",
+                    "ok": ok,
                     "tool": name,
                     "element_id": target.id,
                     "label": target.label,
+                    "role": target.role,
                     "source": target.source,
                     "px": px,
                     "py": py,
-                    "message": f"Clicked [{target.id}] '{target.label}' at ({px}, {py})",
+                    "monitor_rect": rect,
+                    "message": (
+                        f"Clicked [{target.id}] '{target.label}' at ({px}, {py})"
+                        if ok
+                        else f"Failed clicking [{target.id}] '{target.label}': {res.get('message', 'driver error')}"
+                    ),
                 }
 
             if name == "scroll_screen":
@@ -848,9 +951,9 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
 
     # Switch tab
     if any(k in low for k in ("अगला टैब", "next tab", "agla tab")):
-        return ("switch_tab", {"direction": "next"}, "अगले टैब पर चला गया हूँ।")
+        return ("switch_tab", {"direction": "next"}, "अगले टैब पर चली गई हूँ।")
     if any(k in low for k in ("पिछला टैब", "previous tab", "prev tab", "pichla tab")):
-        return ("switch_tab", {"direction": "prev"}, "पिछले टैब पर चला गया हूँ।")
+        return ("switch_tab", {"direction": "prev"}, "पिछले टैब पर चली गई हूँ।")
 
     # Copy / Paste / Undo / Save / Refresh / Select all
     if any(k in low for k in ("पेस्ट करो", "paste", "पेस्ट कर दो", "चिपकाओ")):
@@ -897,14 +1000,14 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
         return ("type_text", {"text": content}, f"मैंने '{content}' टाइप कर दिया है।")
 
     # YouTube search
-    m_yt = re.search(r"(?:यूट्यूब\s*पर|youtube\s+(?:par|pe|on)?)\s*(.+?)\s*(?:चलाओ|सर्च\s*करो|खोजो|search|play)?$", raw, flags=re.IGNORECASE)
+    m_yt = re.search(r"(?:यूट्यूब\s*(?:पर|पे)|youtube\s+(?:par|pe|on|पर|पे)?)\s*(.+?)\s*(?:चलाओ|सर्च\s*करो|खोजो|search|play)?$", raw, flags=re.IGNORECASE)
     if m_yt and m_yt.group(1).strip() and any(w in low for w in ("youtube", "यूट्यूब")):
         q = m_yt.group(1).strip()
         if q.lower() not in {"खोलो", "open", "chalo"}:
-            return ("search_web", {"query": q, "engine": "youtube"}, f"यूट्यूब पर '{q}' खोज रहा हूँ।")
+            return ("search_web", {"query": q, "engine": "youtube"}, f"यूट्यूब पर '{q}' खोज रही हूँ।")
 
     # Google search
-    m_g = re.search(r"(?:गूगल\s*पर|google\s+(?:par|pe|search)?)\s*(.+?)\s*(?:सर्च\s*करो|खोजो|search)?$", raw, flags=re.IGNORECASE)
+    m_g = re.search(r"(?:गूगल\s*(?:पर|पे)|google\s+(?:par|pe|search|पर|पे)?)\s*(.+?)\s*(?:सर्च\s*करो|खोजो|search)?$", raw, flags=re.IGNORECASE)
     if m_g and m_g.group(1).strip() and any(w in low for w in ("google", "गूगल")):
         q = m_g.group(1).strip()
         if q.lower() not in {"खोलो", "open"}:
@@ -919,7 +1022,7 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     # Open app ("notepad खोलो" / "open chrome" / etc.)
     for alias in sorted(_APP_ALIASES.keys(), key=len, reverse=True):
         if alias in low and any(v in low for v in ("खोलो", "ओपन", "open", "launch", "chalo", "चलाओ", "start")):
-            return ("open_app", {"app_name": alias}, f"हाँ, {alias} खोल रहा हूँ।")
+            return ("open_app", {"app_name": alias}, f"हाँ, {alias} खोल रही हूँ।")
 
     # List / focus windows
     if any(k in low for k in ("खुली विंडो", "कौन सी विंडो", "list windows", "open windows")):
@@ -927,7 +1030,7 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     m_focus = re.match(r"^(?:focus|switch to|फोकस)\s+(.+)$", raw, flags=re.IGNORECASE)
     if m_focus:
         title = m_focus.group(1).strip()
-        return ("focus_window", {"title": title}, f"'{title}' विंडो सामने ला रहा हूँ।")
+        return ("focus_window", {"title": title}, f"'{title}' विंडो सामने ला रही हूँ।")
 
     return (
         None,
