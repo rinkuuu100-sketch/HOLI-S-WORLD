@@ -1,15 +1,16 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, session } = require("electron");
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, session } = require("electron");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 
 let mainWindow = null;
+let overlayWindow = null;
 let backendProcess = null;
 let isPinned = false;
 const BACKEND_PORT = process.env.HOLI_PORT || "8765";
 const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 
-const COMPACT_SIZE = { width: 440, height: 670 };
+const COMPACT_SIZE = { width: 440, height: 690 };
 const EXPANDED_SIZE = { width: 1320, height: 840 };
 
 function startBackendIfBundled() {
@@ -33,6 +34,37 @@ async function waitForBackend(timeoutMs = 12000) {
     await new Promise((r) => setTimeout(r, 250));
   }
   return false;
+}
+
+function createOverlayWindow() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width, height } = primaryDisplay.workAreaSize;
+
+  overlayWindow = new BrowserWindow({
+    width: 210,
+    height: 215,
+    x: Math.max(0, width - 235),
+    y: Math.max(0, height - 240),
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "overlay-preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  overlayWindow.setAlwaysOnTop(true, "screen-saver");
+  overlayWindow.loadFile(path.join(__dirname, "overlay.html"));
+  overlayWindow.on("closed", () => {
+    overlayWindow = null;
+  });
+  return overlayWindow;
 }
 
 function createWindow() {
@@ -66,11 +98,14 @@ function createWindow() {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.close();
+      overlayWindow = null;
+    }
   });
 }
 
 app.whenReady().then(async () => {
-  // Always allow microphone, audio capture & clipboard inside Holi desktop window
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
     return permission === "media" || permission === "audioCapture" || permission === "clipboard-read";
   });
@@ -89,7 +124,6 @@ app.whenReady().then(async () => {
   }
   createWindow();
 
-  // Global Hotkey 1: Alt+Space -> Show / Hide compact Holi window
   globalShortcut.register("Alt+Space", () => {
     if (!mainWindow) return;
     if (mainWindow.isVisible() && mainWindow.isFocused()) {
@@ -100,7 +134,6 @@ app.whenReady().then(async () => {
     }
   });
 
-  // Global Hotkey 2: Ctrl+Shift+Space -> Toggle Live Voice ON/OFF from anywhere
   globalShortcut.register("CommandOrControl+Shift+Space", () => {
     if (!mainWindow) return;
     mainWindow.show();
@@ -108,7 +141,6 @@ app.whenReady().then(async () => {
     mainWindow.webContents.send("holi:toggle-voice");
   });
 
-  // Global Hotkey 3: Alt+Shift+Q -> Instant Emergency STOP
   globalShortcut.register("Alt+Shift+Q", () => {
     fetch(`${BACKEND_URL}/api/safety/kill`, { method: "POST" }).catch(() => {});
     if (mainWindow) {
@@ -137,6 +169,24 @@ app.whenReady().then(async () => {
     return isPinned;
   });
 
+  ipcMain.handle("holi:set-overlay", (_ev, enabled) => {
+    if (enabled) {
+      createOverlayWindow();
+      return true;
+    }
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.close();
+      overlayWindow = null;
+    }
+    return false;
+  });
+
+  ipcMain.on("holi:overlay-state", (_ev, payload) => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send("holi:overlay-state", payload);
+    }
+  });
+
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -144,6 +194,7 @@ app.whenReady().then(async () => {
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
   if (backendProcess) {
     try {
       backendProcess.kill();

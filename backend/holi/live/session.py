@@ -1,14 +1,7 @@
 """
-Holi v2.1.0 — Gemini Live Voice + Vision + PC Control Engine.
-
-Upgraded using the proven `rinkuuu100-sketch/One` v0.3.1 Live Interactions protocol:
-  - Official `google-genai >= 3.11.0` SDK (`client.interactions.create` + `client.aio.interactions.connect`)
-  - Pinned `v1beta` everywhere, `store=False`
-  - Supports both `gemini-live-1` (default, 70+ languages incl. Hindi/Hinglish/English)
-    and `gemini-live-duplex-1` (with 200 ms zero-PCM keepalive & thinking_level guard)
-  - Proper `output.transcript.start` -> `transcript_id` source tracking for live word-by-word captions
-  - Auto-reconnect on `interaction.requires_reconnection` (up to 4 retries)
-  - Clean string `function_result` payloads + 20 real Windows x64 PC control tools
+Holi v4.0.0 — Ultra-Low-Latency Gemini Live Engine + Multilingual Auto-Detect
++ Local Wake Word -> VAD -> Owner Speaker Verification Gate
++ DPI-Accurate UIA/SoM Grounded Clicking.
 """
 
 from __future__ import annotations
@@ -16,12 +9,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from typing import Any
 
+import numpy as np
 from fastapi import WebSocket, WebSocketDisconnect
 
 from holi.control.pc_actions import LIVE_PC_TOOL_DECLARATIONS, LivePCActionExecutor, capture_jpeg_b64
 from holi.core.models import ExecutionBackend
+from holi.voice.security import (
+    OwnerSpeakerVerifier,
+    VoiceActivityDetector,
+    WakeWordEngine,
+    pcm16_b64_to_float,
+)
 
 DEFAULT_LIVE_MODEL = "gemini-live-1"
 SUPPORTED_LIVE_MODELS = ["gemini-live-1", "gemini-live-duplex-1"]
@@ -52,24 +53,30 @@ CURATED_VOICES: list[tuple[str, str]] = [
 ]
 
 HOLI_LIVE_SYSTEM_INSTRUCTION = (
-    "You are Holi (होली), a natural, friendly, super-fast live voice AI assistant on the user's Windows 10/11 64-bit PC. "
-    "Talk warmly and concisely in the exact language the user speaks (usually Hindi, Hinglish, or English). "
-    "You have real Windows PC control tools: open_app, open_url, search_web (Google/YouTube), new_tab, close_tab, "
-    "reopen_tab, switch_tab, copy_current_url, copy_selection, paste_text, type_text (Hindi & English Unicode), "
-    "press_hotkey, click_screen (0-1000 normalized coords), scroll_screen, window_control, list_windows, focus_window, "
-    "file_search, get_clipboard, and run_powershell. "
-    "Whenever the user asks to perform an action on their PC, CALL the tool immediately and confirm in 1 short sentence. "
-    "If screen vision frames are arriving, use them to inspect buttons/tabs and click accurately."
+    "You are Holi (होली), a natural, fast, live voice AI assistant on the user's Windows 10/11 64-bit PC. "
+    "Always reply in the exact language the user speaks (Hindi, Hinglish, English, or any other language automatically). "
+    "Keep spoken answers concise and natural so audio begins immediately. "
+    "CRITICAL CLICKING ACCURACY RULE: Whenever the user asks to click a button, chat, tab, icon, menu, or UI element on screen, "
+    "FIRST call `inspect_screen_elements` (or use `click_element` with its label/element_id) instead of guessing raw coordinates! "
+    "Use `click_screen(norm_x, norm_y)` only when an element has no UIA/SoM label. "
+    "You also have instant tools for: open_app, open_url, search_web, new_tab, close_tab, reopen_tab, switch_tab, "
+    "copy_current_url, copy_selection, paste_text, type_text (Hindi & English Unicode), press_hotkey, scroll_screen, "
+    "window_control, list_windows, focus_window, file_search, get_clipboard, and run_powershell. "
+    "Execute tools immediately and give a brief 1-sentence voice confirmation."
 )
 
 
 def build_live_interaction_payload(
     voice: str = DEFAULT_VOICE,
-    language: str = "hi-IN",
+    language: str = "auto",
     thinking_level: str = "minimal",
     model: str = DEFAULT_LIVE_MODEL,
 ) -> dict[str, Any]:
-    """Build validated v1beta Live Interactions create payload (lowercase thinking_level, array speech_config)."""
+    """
+    Build validated v1beta Live Interactions payload.
+    Note: When language is "" or "auto", omit `language` from speech_config so
+    Gemini Live automatically understands and speaks in ALL languages regardless of UI language.
+    """
     chosen_model = model if model in SUPPORTED_LIVE_MODELS else DEFAULT_LIVE_MODEL
     level = (thinking_level or "minimal").strip().lower()
     if level not in {"minimal", "low", "medium", "high"}:
@@ -79,8 +86,9 @@ def build_live_interaction_payload(
         level = "low"
 
     speech_entry: dict[str, str] = {"voice": (voice or DEFAULT_VOICE).strip() or DEFAULT_VOICE}
-    if (language or "").strip():
-        speech_entry["language"] = language.strip()
+    clean_lang = (language or "").strip()
+    if clean_lang and clean_lang.lower() != "auto":
+        speech_entry["language"] = clean_lang
 
     return {
         "model": chosen_model,
@@ -102,11 +110,11 @@ def _friendly_live_error(exc: Exception | str) -> str:
     msg = str(exc)
     low = msg.lower()
     if "401" in low or "403" in low or "unauthenticated" in low or "api key" in low or "permission_denied" in low:
-        return "Google AI Studio API Key अस्वीकार हुई या गलत है। Settings में अपनी सही Gemini API Key चेक करें।"
+        return "Google AI Studio API Key rejected or missing. Check Settings."
     if "429" in low or "rate_limit" in low or "quota" in low or "too_many_requests" in low:
-        return "Gemini Live Free Tier रेट लिमिट पहुँच गई (5 RPM / 20 RPD)। थोड़ी देर बाद फिर कनेक्ट करें।"
+        return "Gemini Live rate limit reached (Free tier: 5 RPM / 20 RPD). Please wait a moment."
     if "404" in low:
-        return "Gemini Live v1beta endpoint 404 — google-genai >= 3.11.0 और v1beta एक्सेस जाँचें।"
+        return "Gemini Live v1beta endpoint returned 404. Ensure google-genai >= 3.11.0."
     return f"Live voice error: {msg[:200]}"
 
 
@@ -119,7 +127,7 @@ def _is_leading_zero_pcm(pcm_bytes: bytes) -> bool:
 async def create_live_interaction(
     api_key: str,
     voice: str = DEFAULT_VOICE,
-    language: str = "hi-IN",
+    language: str = "auto",
     thinking_level: str = "minimal",
     model: str = DEFAULT_LIVE_MODEL,
     mint_auth_token: bool = True,
@@ -148,7 +156,7 @@ async def create_live_interaction(
         "interaction_id": interaction_id,
         "model": payload["model"],
         "voice": voice or DEFAULT_VOICE,
-        "language": language or "hi-IN",
+        "language": language or "auto",
     }
     if mint_auth_token:
         tok = await asyncio.to_thread(
@@ -161,21 +169,38 @@ async def create_live_interaction(
 
 
 class LiveVoiceBridge:
-    """Proxies Electron mic/screen/text <-> Gemini Live SDK (`v1beta`) with real-time PC tool execution."""
+    """
+    Ultra-low-latency decoupled bidirectional proxy:
+      - Separate dedicated tasks for mic audio, text barge-in, screen vision, and Gemini receive
+        (eliminates the 120 ms wait_for stall!)
+      - Local Wake Word -> Silero/Energy VAD -> Owner Speaker Verification gate before forwarding audio
+      - Emits click_ripple events & latency telemetry
+    """
 
-    def __init__(self, pc_executor: LivePCActionExecutor) -> None:
+    def __init__(
+        self,
+        pc_executor: LivePCActionExecutor,
+        vad: VoiceActivityDetector | None = None,
+        speaker_verifier: OwnerSpeakerVerifier | None = None,
+        wake_word: WakeWordEngine | None = None,
+    ) -> None:
         self.pc_executor = pc_executor
+        self.vad = vad
+        self.speaker_verifier = speaker_verifier
+        self.wake_word = wake_word
 
     async def handle_client_ws(
         self,
         client_ws: WebSocket,
         api_key: str,
         voice: str = DEFAULT_VOICE,
-        language: str = "hi-IN",
+        language: str = "auto",
         backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS,
         share_screen: bool = False,
         model: str = DEFAULT_LIVE_MODEL,
         thinking_level: str = "minimal",
+        speaker_verify_enabled: bool = False,
+        wake_word_enabled: bool = False,
     ) -> None:
         from google import genai  # type: ignore
 
@@ -184,7 +209,7 @@ class LiveVoiceBridge:
                 {
                     "type": "error",
                     "code": "missing_api_key",
-                    "message": "Gemini API key सेट नहीं है। ऊपर अपना Free Gemini API Key डालें या Quick Voice मोड इस्तेमाल करें।",
+                    "message": "Gemini API key not configured. Open Settings to add your key.",
                 }
             )
             await client_ws.close(code=1008)
@@ -222,7 +247,7 @@ class LiveVoiceBridge:
                 "interaction_id": interaction_id,
                 "model": chosen_model,
                 "voice": voice,
-                "language": language,
+                "language": language or "auto",
             }
         )
 
@@ -230,8 +255,17 @@ class LiveVoiceBridge:
         screen_enabled = {"on": share_screen}
         current_backend = {"value": backend}
         transcript_sources: dict[str, str] = {}
-        mic_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=48)
+        mic_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
         text_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=16)
+
+        # Wake-word + Speaker Verification runtime gating state
+        gate_state = {
+            "wake_armed": bool(wake_word_enabled and self.wake_word and self.wake_word.available),
+            "awake_until": 0.0,
+            "speaker_buf": np.zeros(0, dtype=np.float32),
+            "owner_verified_until": 0.0,
+            "last_turn_sent_ts": 0.0,
+        }
 
         async def client_reader() -> None:
             try:
@@ -241,16 +275,65 @@ class LiveVoiceBridge:
                     mtype = msg.get("type", "")
                     if mtype == "audio":
                         data = msg.get("data", "")
-                        if data:
+                        if not data:
+                            continue
+                        # Local gating BEFORE forwarding audio to Gemini API
+                        forward = True
+                        if (gate_state["wake_armed"] or speaker_verify_enabled) and (self.vad or self.speaker_verifier or self.wake_word):
+                            now = time.monotonic()
+                            try:
+                                audio_f = pcm16_b64_to_float(data)
+                            except Exception:
+                                audio_f = np.zeros(0, dtype=np.float32)
+
+                            # 1. Wake-word gate (if armed and currently asleep)
+                            if gate_state["wake_armed"] and now > gate_state["awake_until"] and self.wake_word:
+                                pcm_i16 = np.clip(audio_f * 32768.0, -32768, 32767).astype(np.int16)
+                                hit, score, ww_name = self.wake_word.process_pcm16(pcm_i16)
+                                if hit:
+                                    gate_state["awake_until"] = now + 18.0
+                                    await client_ws.send_json({"type": "wake_detected", "word": ww_name, "score": score})
+                                else:
+                                    forward = False
+
+                            # 2. VAD + Owner Speaker Verification gate (if enabled & enrolled)
+                            if forward and speaker_verify_enabled and self.speaker_verifier and self.speaker_verifier.is_enrolled:
+                                is_speech = True
+                                if self.vad is not None:
+                                    is_speech, _ = self.vad.is_speech(audio_f)
+                                if is_speech:
+                                    buf = np.concatenate([gate_state["speaker_buf"], audio_f])
+                                    if buf.size > 24000:
+                                        buf = buf[-24000:]
+                                    gate_state["speaker_buf"] = buf
+                                    if buf.size >= 4800:  # >= 300ms speech
+                                        ok, sim = self.speaker_verifier.verify(buf)
+                                        await client_ws.send_json(
+                                            {"type": "speaker_verify", "verified": ok, "score": sim, "threshold": self.speaker_verifier.threshold}
+                                        )
+                                        if ok:
+                                            gate_state["owner_verified_until"] = now + 2.5
+                                        elif now > gate_state["owner_verified_until"]:
+                                            forward = False
+                                    elif now > gate_state["owner_verified_until"]:
+                                        # Buffer briefly until 300ms collected to decide
+                                        forward = False
+                                elif now > gate_state["owner_verified_until"]:
+                                    forward = False
+
+                        if forward:
+                            gate_state["last_turn_sent_ts"] = time.monotonic()
                             if mic_queue.full():
                                 try:
                                     mic_queue.get_nowait()
                                 except asyncio.QueueEmpty:
                                     pass
                             mic_queue.put_nowait(data)
+
                     elif mtype == "text":
                         txt = str(msg.get("text", "")).strip()
                         if txt:
+                            gate_state["last_turn_sent_ts"] = time.monotonic()
                             text_queue.put_nowait(txt)
                     elif mtype == "toggle_screen":
                         screen_enabled["on"] = bool(msg.get("enabled", False))
@@ -282,6 +365,7 @@ class LiveVoiceBridge:
                     screen_enabled=screen_enabled,
                     current_backend=current_backend,
                     transcript_sources=transcript_sources,
+                    gate_state=gate_state,
                 )
                 if not should_reconnect or stop_event.is_set():
                     break
@@ -292,7 +376,7 @@ class LiveVoiceBridge:
                     )
                     break
                 await client_ws.send_json({"type": "status", "status": "reconnecting"})
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.4)
         except Exception as exc:
             if not stop_event.is_set():
                 try:
@@ -322,6 +406,7 @@ class LiveVoiceBridge:
         screen_enabled: dict[str, bool],
         current_backend: dict[str, ExecutionBackend],
         transcript_sources: dict[str, str],
+        gate_state: dict[str, Any],
     ) -> bool:
         reconnect_flag = False
         send_error: Exception | None = None
@@ -330,48 +415,52 @@ class LiveVoiceBridge:
         async with client.aio.interactions.connect(interaction_id, api_version="v1beta") as session:
             await client_ws.send_json({"type": "ready", "interaction_id": interaction_id})
 
-            async def _send_loop() -> None:
+            # Dedicated ultra-fast audio sender (zero wait_for head-of-line delay!)
+            async def _audio_sender() -> None:
                 nonlocal send_error
-                loop = asyncio.get_running_loop()
-                last_video_ts = 0.0
-                last_keepalive = 0.0
                 try:
                     while not stop_event.is_set():
-                        # 1. Text barge-in (mode="immediate", gemini-live-1 only)
-                        if not is_duplex:
-                            while not text_queue.empty():
-                                typed = text_queue.get_nowait()
-                                await session.send(
-                                    {
-                                        "event_type": "input",
-                                        "content": [{"type": "text", "text": typed}],
-                                        "mode": "immediate",
-                                    }
-                                )
-
-                        # 2. Stream mic 16 kHz PCM
-                        sent_audio = False
                         try:
-                            b64 = await asyncio.wait_for(mic_queue.get(), timeout=0.12)
+                            b64 = await asyncio.wait_for(mic_queue.get(), timeout=0.2 if is_duplex else 1.0)
                             await session.send({"event_type": "input.audio.append", "data": b64})
-                            sent_audio = True
                         except asyncio.TimeoutError:
-                            pass
+                            if is_duplex:
+                                await session.send({"event_type": "input.audio.append", "data": ZERO_PCM_16K_200MS_B64})
+                except asyncio.CancelledError:
+                    pass
+                except Exception as exc:
+                    send_error = exc
 
-                        # 3. Duplex 1 keepalive (200 ms zero-PCM during mute/pause)
-                        now = loop.time()
-                        if is_duplex and not sent_audio and (now - last_keepalive >= 0.2):
-                            await session.send({"event_type": "input.audio.append", "data": ZERO_PCM_16K_200MS_B64})
-                            last_keepalive = now
+            # Dedicated text barge-in sender (never blocked by audio!)
+            async def _text_sender() -> None:
+                nonlocal send_error
+                if is_duplex:
+                    return
+                try:
+                    while not stop_event.is_set():
+                        typed = await text_queue.get()
+                        await session.send(
+                            {
+                                "event_type": "input",
+                                "content": [{"type": "text", "text": typed}],
+                                "mode": "immediate",
+                            }
+                        )
+                except asyncio.CancelledError:
+                    pass
+                except Exception as exc:
+                    send_error = exc
 
-                        # 4. On-demand 1 FPS screen vision when toggled ON
-                        if screen_enabled["on"] and (now - last_video_ts >= 1.1):
-                            last_video_ts = now
+            # Separate on-demand 1 FPS screen-vision task (never stalls audio chunks!)
+            async def _video_sender() -> None:
+                try:
+                    while not stop_event.is_set():
+                        if screen_enabled["on"]:
                             try:
                                 jpeg_b64, _, _, _ = await asyncio.to_thread(
                                     capture_jpeg_b64,
-                                    960,
-                                    56,
+                                    1024,
+                                    60,
                                     current_backend["value"] == ExecutionBackend.DRY_RUN_SANDBOX,
                                 )
                                 await session.send(
@@ -383,12 +472,15 @@ class LiveVoiceBridge:
                                 )
                             except Exception:
                                 pass
+                        await asyncio.sleep(1.0)
                 except asyncio.CancelledError:
                     pass
-                except Exception as exc:
-                    send_error = exc
 
-            send_task = asyncio.create_task(_send_loop())
+            bg_tasks = [
+                asyncio.create_task(_audio_sender()),
+                asyncio.create_task(_text_sender()),
+                asyncio.create_task(_video_sender()),
+            ]
             try:
                 async for event in session.receive():
                     if stop_event.is_set() or send_error is not None:
@@ -403,7 +495,12 @@ class LiveVoiceBridge:
                             pcm_bytes = base64.b64decode(data) if isinstance(data, str) else bytes(data)
                             if not first_audio_sent and _is_leading_zero_pcm(pcm_bytes):
                                 continue
-                            first_audio_sent = True
+                            if not first_audio_sent:
+                                first_audio_sent = True
+                                sent_ts = gate_state.get("last_turn_sent_ts", 0.0)
+                                if sent_ts > 0:
+                                    ttfa_ms = round((time.monotonic() - sent_ts) * 1000)
+                                    await client_ws.send_json({"type": "ttfa", "ms": ttfa_ms})
                             out_b64 = data if isinstance(data, str) else base64.b64encode(pcm_bytes).decode("ascii")
                             await client_ws.send_json({"type": "audio", "data": out_b64})
 
@@ -428,13 +525,7 @@ class LiveVoiceBridge:
                         src = transcript_sources.get(tid, "model")
                         if txt:
                             await client_ws.send_json(
-                                {
-                                    "type": "transcript",
-                                    "source": src,
-                                    "transcript_id": tid,
-                                    "text": txt,
-                                    "done": False,
-                                }
+                                {"type": "transcript", "source": src, "transcript_id": tid, "text": txt, "done": False}
                             )
 
                     elif etype == "output.transcript.stop":
@@ -495,11 +586,9 @@ class LiveVoiceBridge:
                         )
                         return False
             finally:
-                send_task.cancel()
-                try:
-                    await send_task
-                except Exception:
-                    pass
+                for bt in bg_tasks:
+                    bt.cancel()
+                await asyncio.gather(*bg_tasks, return_exceptions=True)
                 if stop_event.is_set() and send_error is None:
                     try:
                         await asyncio.wait_for(session.complete(), timeout=2.0)

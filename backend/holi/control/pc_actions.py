@@ -24,7 +24,12 @@ from holi.control.code_runner import CodeRunner
 from holi.control.desktop_driver import DesktopDriver
 from holi.core.models import ExecutionBackend, ModalityLayer, RiskLevel
 from holi.core.safety import SafetyGate, classify_action_risk
-from holi.grounding.capture import capture_screen, enable_windows_dpi_awareness, norm_to_pixel
+from holi.grounding.capture import (
+    capture_screen_with_rect,
+    enable_windows_dpi_awareness,
+    get_primary_monitor_rect,
+    norm_to_physical_pixel,
+)
 
 _IS_WIN = sys.platform == "win32"
 
@@ -219,9 +224,14 @@ def win32_press_hotkey(keys_expr: str) -> bool:
     return True
 
 
+LAST_CAPTURED_RECT: dict[str, int] = {"left": 0, "top": 0, "width": 1280, "height": 720}
+
+
 def capture_jpeg_b64(max_width: int = 1024, quality: int = 62, allow_synthetic: bool = True) -> tuple[str, int, int, bool]:
     """Capture desktop resized as compact JPEG base64 (safe for Live API video frames)."""
-    img, is_synth = capture_screen(allow_synthetic=allow_synthetic)
+    global LAST_CAPTURED_RECT
+    img, rect, is_synth = capture_screen_with_rect(allow_synthetic=allow_synthetic)
+    LAST_CAPTURED_RECT = dict(rect)
     orig_w, orig_h = img.size
     if orig_w > max_width:
         scale = max_width / orig_w
@@ -434,16 +444,49 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
             "required": ["directory", "query"],
         },
     },
+    {
+        "type": "function",
+        "name": "inspect_screen_elements",
+        "description": "Inspect the active Windows screen using UI Automation + Set-of-Mark grounding. Returns numbered interactive elements (id, label, role, bbox center). ALWAYS prefer calling this before clicking a button, chat, tab, or menu.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Optional text filter to match a button/chat/element label"},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "click_element",
+        "description": "Click an exact UI element by element_id (from inspect_screen_elements) OR by label text (uses Windows UIA + Set-of-Mark bounding-box center for high precision across DPI scaling).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "element_id": {"type": "integer", "description": "Element ID from inspect_screen_elements"},
+                "label": {"type": "string", "description": "Visible label/name of button, chat, link, or input"},
+                "button": {"type": "string", "enum": ["left", "right"]},
+                "double": {"type": "boolean"},
+            },
+        },
+    },
 ]
 
 
 class LivePCActionExecutor:
     """Executes real-time Windows x64 actions requested by Gemini Live or voice parser."""
 
-    def __init__(self, driver: DesktopDriver, code_runner: CodeRunner, safety_gate: SafetyGate) -> None:
+    def __init__(
+        self,
+        driver: DesktopDriver,
+        code_runner: CodeRunner,
+        safety_gate: SafetyGate,
+        parser: Any | None = None,
+    ) -> None:
         self.driver = driver
         self.code_runner = code_runner
         self.safety_gate = safety_gate
+        self.parser = parser
+        self._last_elements: list[Any] = []
         self._last_clipboard_sim = "https://example.com"
         if _IS_WIN:
             enable_windows_dpi_awareness()
@@ -575,16 +618,120 @@ class LivePCActionExecutor:
                 ny = float(args.get("norm_y", 500))
                 button = str(args.get("button", "left")).lower()
                 double = bool(args.get("double", False))
+                rect = dict(LAST_CAPTURED_RECT) if LAST_CAPTURED_RECT.get("width", 0) > 10 else get_primary_monitor_rect()
+                px, py = norm_to_physical_pixel(nx, ny, rect)
                 if is_sandbox or not _IS_WIN:
-                    return {"ok": True, "simulated": True, "tool": name, "message": f"Simulated {button} click at norm ({nx:.0f}, {ny:.0f})"}
-                import ctypes
-
-                sw = ctypes.windll.user32.GetSystemMetrics(0)
-                sh = ctypes.windll.user32.GetSystemMetrics(1)
-                px, py = norm_to_pixel(nx, ny, sw, sh)
+                    return {
+                        "ok": True,
+                        "simulated": True,
+                        "tool": name,
+                        "px": px,
+                        "py": py,
+                        "monitor_rect": rect,
+                        "message": f"Simulated {button} click at norm ({nx:.0f}, {ny:.0f}) -> physical ({px}, {py})",
+                    }
                 act = "right_click" if button == "right" else ("double_click" if double else "click")
                 res = await self.driver.execute(act, {"x": px, "y": py}, backend=ExecutionBackend.LOCAL_WINDOWS)
-                return {"ok": res.get("status") == "ok", "tool": name, "px": px, "py": py, "message": f"Clicked ({px}, {py}) [{act}]"}
+                return {
+                    "ok": res.get("status") == "ok",
+                    "tool": name,
+                    "px": px,
+                    "py": py,
+                    "monitor_rect": rect,
+                    "message": f"Clicked ({px}, {py}) [{act}]",
+                }
+
+            if name == "inspect_screen_elements":
+                q = str(args.get("query", "")).strip().lower()
+                if self.parser is None:
+                    return {"ok": False, "tool": name, "error": "Grounding parser not attached"}
+                parsed = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
+                self._last_elements = list(parsed.elements)
+                matched = [
+                    el
+                    for el in parsed.elements
+                    if not q or q in el.label.lower() or q in el.role.lower() or q in el.anchor_text.lower()
+                ]
+                summary = [
+                    {
+                        "id": el.id,
+                        "label": el.label,
+                        "role": el.role,
+                        "source": el.source,
+                        "norm_center": [
+                            round(el.bbox.norm_x + el.bbox.norm_w / 2, 1),
+                            round(el.bbox.norm_y + el.bbox.norm_h / 2, 1),
+                        ],
+                        "px_center": list(el.bbox.center),
+                    }
+                    for el in matched[:25]
+                ]
+                short_txt = "; ".join(f"[{it['id']}] {it['label']} ({it['role']})" for it in summary[:12])
+                return {
+                    "ok": True,
+                    "tool": name,
+                    "count": len(summary),
+                    "elements": summary,
+                    "message": short_txt or "No matching UI elements found",
+                }
+
+            if name == "click_element":
+                eid = args.get("element_id")
+                label_q = str(args.get("label", "")).strip().lower()
+                button = str(args.get("button", "left")).lower()
+                double = bool(args.get("double", False))
+
+                if not self._last_elements and self.parser is not None:
+                    parsed = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
+                    self._last_elements = list(parsed.elements)
+
+                target = None
+                if eid is not None:
+                    target = next((el for el in self._last_elements if el.id == int(eid)), None)
+                if target is None and label_q:
+                    # Prefer exact case-insensitive match, then substring match, preferring UIA over visual region
+                    exact = [el for el in self._last_elements if el.label.strip().lower() == label_q]
+                    partial = [el for el in self._last_elements if label_q in el.label.lower() or label_q in el.anchor_text.lower()]
+                    candidates = exact or partial
+                    if candidates:
+                        candidates.sort(key=lambda e: (0 if e.source == "uia" else 1, -e.confidence))
+                        target = candidates[0]
+
+                if target is None:
+                    return {
+                        "ok": False,
+                        "tool": name,
+                        "error": f"UI element not found (id={eid}, label='{label_q}'). Call inspect_screen_elements first.",
+                    }
+
+                rect = dict(LAST_CAPTURED_RECT) if LAST_CAPTURED_RECT.get("width", 0) > 10 else get_primary_monitor_rect()
+                cx, cy = target.bbox.center
+                # Account for multi-monitor non-zero origin
+                px, py = rect.get("left", 0) + cx, rect.get("top", 0) + cy
+                if is_sandbox or not _IS_WIN:
+                    return {
+                        "ok": True,
+                        "simulated": True,
+                        "tool": name,
+                        "element_id": target.id,
+                        "label": target.label,
+                        "source": target.source,
+                        "px": px,
+                        "py": py,
+                        "message": f"Simulated click on [{target.id}] '{target.label}' ({target.source}) at ({px}, {py})",
+                    }
+                act = "right_click" if button == "right" else ("double_click" if double else "click")
+                res = await self.driver.execute(act, {"x": px, "y": py}, backend=ExecutionBackend.LOCAL_WINDOWS)
+                return {
+                    "ok": res.get("status") == "ok",
+                    "tool": name,
+                    "element_id": target.id,
+                    "label": target.label,
+                    "source": target.source,
+                    "px": px,
+                    "py": py,
+                    "message": f"Clicked [{target.id}] '{target.label}' at ({px}, {py})",
+                }
 
             if name == "scroll_screen":
                 direction = str(args.get("direction", "down")).lower()

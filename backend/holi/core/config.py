@@ -32,10 +32,10 @@ class ProviderConfig(BaseModel):
     cloud_model: str = "gemini-live-1"
     cloud_base_url: str = ""
 
-    # Live voice preferences
+    # Live voice preferences (strictly DECOUPLED from app_language UI setting!)
     live_model: Literal["gemini-live-1", "gemini-live-duplex-1"] = "gemini-live-1"
     live_voice: str = "Fola"
-    live_language: str = "hi-IN"
+    live_language: str = "auto"  # "auto" = multilingual auto-detect (all languages)
 
     # Local edge GUI-VLA (Mano-P style fast local system)
     local_base_url: str = "http://127.0.0.1:11434/v1"
@@ -47,14 +47,28 @@ class ProviderConfig(BaseModel):
 class HoliConfig(BaseModel):
     """Top-level Holi runtime configuration."""
 
-    app_language: Literal["hi", "en"] = "hi"
+    # UI language ONLY (never restricts AI voice or conversation language)
+    app_language: Literal["hi", "en"] = "en"
+    live_captions_enabled: bool = True
+    hologram_overlay_enabled: bool = False
+    grounding_som_enabled: bool = True
+
+    # Local Voice Security (100% offline on Windows x64)
+    speaker_verification_enabled: bool = False
+    speaker_threshold: float = 0.72
+    speaker_model_path: str = ""
+    silero_vad_onnx_path: str = ""
+    wake_word_enabled: bool = False
+    wake_word_model: str = "hey_jarvis"
+    custom_wake_word_path: str = ""
+
     default_backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
     default_router_policy: RouterPolicy = RouterPolicy.HYBRID
     require_approval_for_risk: Literal["medium", "high", "critical"] = "high"
     kill_hotkey: str = "Alt+Shift+Q"
     max_steps_per_run: int = 16
     smooth_mouse_enabled: bool = True
-    mouse_duration_ms: int = 240
+    mouse_duration_ms: int = 180
     use_nut_bridge: bool = False
     nut_bridge_url: str = "http://127.0.0.1:8788"
     omniparser_endpoint: str = ""

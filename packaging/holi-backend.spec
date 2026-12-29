@@ -1,4 +1,4 @@
-# PyInstaller spec for bundling Holi v2.1.0 backend on Windows 10/11 (64-bit / x64)
+# PyInstaller spec for bundling Holi v4.0.0 backend on Windows 10/11 (64-bit / x64)
 # Usage: pyinstaller --noconfirm --clean --distpath backend\dist --workpath backend\build packaging\holi-backend.spec
 
 import os
@@ -29,6 +29,7 @@ hiddenimports = [
     'holi.control.browser_agent',
     'holi.control.pc_actions',
     'holi.live.session',
+    'holi.voice.security',
     'holi.workflows.engine',
     'holi.mcp.server',
     'google.genai',

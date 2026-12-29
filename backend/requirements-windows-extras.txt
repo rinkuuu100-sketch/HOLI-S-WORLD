@@ -16,3 +16,13 @@ pyinstaller>=6.8.0; sys_platform == "win32"
 # Optional fallback desktop control
 pyautogui>=0.9.54
 pyperclip>=1.9.0
+
+# Optional 100% Local Voice Security & Wake Word (Windows 10/11 x64 CPU/GPU)
+# Note: Holi v4.0.0 includes zero-dependency NumPy Log-Mel voiceprint & energy/ZCR VAD
+# fallbacks out-of-the-box so the standalone .exe stays lightweight without PyTorch bloat.
+# Install these optional wheels to enable Silero VAD ONNX, OpenWakeWord, or ECAPA-TDNN ONNX:
+# onnxruntime>=1.19.0
+# sounddevice>=0.4.7
+# openwakeword>=0.6.0
+# speechbrain>=1.0.0  # requires torch (heavy, optional)
+

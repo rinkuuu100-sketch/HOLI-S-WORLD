@@ -28,7 +28,7 @@ from holi.core.models import ExecutionBackend, MemoryEntry, RouterPolicy
 from holi.core.safety import SafetyGate, classify_action_risk
 from holi.core.models import ModalityLayer
 from holi.core.storage import HoliStorage
-from holi.grounding.capture import b64_to_image
+from holi.grounding.capture import b64_to_image, get_monitor_info
 from holi.grounding.som_parser import OmniSetOfMarkParser
 from holi.grounding.windows_uia import WindowsUIAInspector
 from holi.control.pc_actions import (
@@ -43,6 +43,12 @@ from holi.live.session import (
     SUPPORTED_LIVE_MODELS,
     LiveVoiceBridge,
     create_live_interaction,
+)
+from holi.voice.security import (
+    OwnerSpeakerVerifier,
+    VoiceActivityDetector,
+    WakeWordEngine,
+    pcm16_b64_to_float,
 )
 from holi.mcp.server import build_mcp_manifest
 from holi.workflows.engine import OfflineEvaluator, WorkflowReplayer, compile_run_to_workflow
@@ -109,8 +115,8 @@ class LiveToolRequest(BaseModel):
 
 class LiveSessionRequest(BaseModel):
     voice: str = DEFAULT_VOICE
-    language: str = "hi-IN"
-    thinking_level: str = "low"
+    language: str = "auto"
+    thinking_level: str = "minimal"
 
 
 class TestConnectionRequest(BaseModel):
@@ -118,6 +124,10 @@ class TestConnectionRequest(BaseModel):
     api_key: str = ""
     base_url: str = ""
     model: str = ""
+
+
+class VoiceSampleRequest(BaseModel):
+    pcm16k_b64: str = Field(..., min_length=4)
 
 
 class HoliAppContext:
@@ -139,8 +149,23 @@ class HoliAppContext:
         self.code_runner = CodeRunner()
         self.browser = BrowserAgentEngine()
         self.sandbox = ExecutionSandboxManager(cfg)
-        self.pc_executor = LivePCActionExecutor(self.driver, self.code_runner, self.safety_gate)
-        self.live_bridge = LiveVoiceBridge(self.pc_executor)
+        self.vad = VoiceActivityDetector(silero_onnx_path=cfg.silero_vad_onnx_path)
+        self.speaker_verifier = OwnerSpeakerVerifier(
+            data_dir=self.config_store.data_dir,
+            model_path=cfg.speaker_model_path,
+            threshold=cfg.speaker_threshold,
+        )
+        self.wake_word = WakeWordEngine(
+            model_name=cfg.wake_word_model,
+            custom_onnx_path=cfg.custom_wake_word_path,
+        )
+        self.pc_executor = LivePCActionExecutor(self.driver, self.code_runner, self.safety_gate, parser=self.parser)
+        self.live_bridge = LiveVoiceBridge(
+            self.pc_executor,
+            vad=self.vad,
+            speaker_verifier=self.speaker_verifier,
+            wake_word=self.wake_word,
+        )
         self.replayer = WorkflowReplayer(self.storage, self.parser, self.driver, self.code_runner, self.browser)
         self.evaluator = OfflineEvaluator(self.storage, self.parser, self.browser)
         self.orchestrator = HoliOrchestrator(
@@ -166,6 +191,14 @@ class HoliAppContext:
         self.driver.use_nut_bridge = cfg.use_nut_bridge
         self.driver.nut_bridge_url = cfg.nut_bridge_url
         self.sandbox.update_config(cfg)
+        self.speaker_verifier.update_settings(
+            model_path=cfg.speaker_model_path,
+            threshold=cfg.speaker_threshold,
+        )
+        self.wake_word.update_settings(
+            model_name=cfg.wake_word_model,
+            custom_onnx_path=cfg.custom_wake_word_path,
+        )
 
 
 def create_app(data_dir: Path | None = None) -> FastAPI:
@@ -381,6 +414,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def list_windows() -> dict[str, Any]:
         return {"windows": ctx.uia.list_windows(), "uia_live": ctx.uia.available}
 
+    @app.get("/api/grounding/monitor")
+    async def grounding_monitor() -> dict[str, Any]:
+        return get_monitor_info()
+
     @app.post("/api/grounding/parse")
     async def parse_screen(req: ParseScreenRequest) -> dict[str, Any]:
         img = b64_to_image(req.image_b64) if req.image_b64 else None
@@ -390,6 +427,53 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             include_uia=req.include_uia,
         )
         return parsed.model_dump()
+
+    # Local Voice Security (100% offline VAD + Owner Speaker Verification + OpenWakeWord)
+    @app.get("/api/voice/status")
+    async def voice_status() -> dict[str, Any]:
+        cfg = ctx.config_store.config
+        sp = ctx.speaker_verifier.status()
+        sp["enabled"] = bool(cfg.speaker_verification_enabled)
+        ww = ctx.wake_word.status()
+        ww["enabled"] = bool(cfg.wake_word_enabled)
+        return {
+            "vad": {"backend": ctx.vad.backend, "threshold": ctx.vad.threshold},
+            "speaker": sp,
+            "wake_word": ww,
+            "live_captions_enabled": bool(cfg.live_captions_enabled),
+            "hologram_overlay_enabled": bool(cfg.hologram_overlay_enabled),
+        }
+
+    @app.post("/api/voice/enroll/sample")
+    async def voice_enroll_sample(req: VoiceSampleRequest) -> dict[str, Any]:
+        try:
+            audio = pcm16_b64_to_float(req.pcm16k_b64)
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid PCM audio: {exc}"}
+        return ctx.speaker_verifier.add_enrollment_sample(audio)
+
+    @app.delete("/api/voice/enroll")
+    async def voice_enroll_clear() -> dict[str, Any]:
+        ctx.speaker_verifier.clear_enrollment()
+        return {"ok": True, "enrolled": False}
+
+    @app.post("/api/voice/test-verify")
+    async def voice_test_verify(req: VoiceSampleRequest) -> dict[str, Any]:
+        try:
+            audio = pcm16_b64_to_float(req.pcm16k_b64)
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid PCM audio: {exc}"}
+        is_speech, vad_score = ctx.vad.is_speech(audio)
+        verified, similarity = ctx.speaker_verifier.verify(audio)
+        return {
+            "ok": True,
+            "is_speech": is_speech,
+            "vad_score": vad_score,
+            "verified": verified,
+            "similarity": similarity,
+            "threshold": ctx.speaker_verifier.threshold,
+            "enrolled": ctx.speaker_verifier.is_enrolled,
+        }
 
     # Code Execution (Open Interpreter style)
     @app.post("/api/code/classify")
@@ -482,18 +566,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/live/config")
     async def live_config() -> dict[str, Any]:
-        p = ctx.config_store.config.providers
+        cfg = ctx.config_store.config
+        p = cfg.providers
         key = _resolve_gemini_key()
         return {
             "gemini_live_ready": bool(key),
             "model": p.live_model or DEFAULT_LIVE_MODEL,
             "models": SUPPORTED_LIVE_MODELS,
             "default_voice": p.live_voice or DEFAULT_VOICE,
-            "default_language": p.live_language or "hi-IN",
-            "default_backend": ctx.config_store.config.default_backend.value,
+            "default_language": p.live_language or "auto",
+            "default_backend": cfg.default_backend.value,
+            "live_captions_enabled": bool(cfg.live_captions_enabled),
+            "hologram_overlay_enabled": bool(cfg.hologram_overlay_enabled),
+            "speaker_verification_enabled": bool(cfg.speaker_verification_enabled),
+            "speaker_enrolled": ctx.speaker_verifier.is_enrolled,
+            "wake_word_enabled": bool(cfg.wake_word_enabled),
             "voices": [v[0] for v in CURATED_VOICES],
             "voice_options": [{"name": n, "style": s} for n, s in CURATED_VOICES],
             "languages": [
+                {"code": "auto", "label": "Auto-Detect (All Languages)"},
                 {"code": "hi-IN", "label": "हिन्दी / Hinglish (India)"},
                 {"code": "en-IN", "label": "English (India)"},
                 {"code": "en-US", "label": "English (US)"},
@@ -556,12 +647,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def live_voice_ws(websocket: WebSocket) -> None:
         await websocket.accept()
         qp = websocket.query_params
+        cfg = ctx.config_store.config
         voice = qp.get("voice", DEFAULT_VOICE)
-        language = qp.get("language", "hi-IN")
+        language = qp.get("language", "auto")
         model = qp.get("model", DEFAULT_LIVE_MODEL)
         thinking_level = qp.get("thinking", "minimal")
         raw_backend = qp.get("backend", ExecutionBackend.LOCAL_WINDOWS.value)
         share_screen = qp.get("screen", "0") in {"1", "true", "yes"}
+        speaker_verify_enabled = (
+            qp.get("speaker_verify", "1" if cfg.speaker_verification_enabled else "0") in {"1", "true", "yes"}
+        )
+        wake_word_enabled = (
+            qp.get("wake_word", "1" if cfg.wake_word_enabled else "0") in {"1", "true", "yes"}
+        )
         try:
             backend = ExecutionBackend(raw_backend)
         except ValueError:
@@ -576,7 +674,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             share_screen=share_screen,
             model=model,
             thinking_level=thinking_level,
+            speaker_verify_enabled=speaker_verify_enabled,
+            wake_word_enabled=wake_word_enabled,
         )
+
 
     # WebSocket Event Stream
     @app.websocket("/api/ws")

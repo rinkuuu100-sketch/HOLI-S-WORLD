@@ -86,28 +86,43 @@ class DesktopDriver:
     def _execute_win32(self, action_type: str, params: dict[str, Any]) -> dict[str, Any]:
         try:
             import ctypes
+            from holi.grounding.capture import get_virtual_desktop_rect, physical_to_virtual_absolute
 
+            enable_windows_dpi_awareness()
             user32 = ctypes.windll.user32
 
             if action_type in {"move", "click", "click_element", "double_click", "right_click"}:
                 x = int(params.get("x", 0))
                 y = int(params.get("y", 0))
-                self._move_cursor_smooth(user32, x, y)
+                vrect = get_virtual_desktop_rect()
+                self._move_cursor_smooth(user32, x, y, vrect)
+                # Ensure exact landing using SendInput VIRTUALDESK absolute coords
+                ax, ay = physical_to_virtual_absolute(x, y, vrect)
+                self._send_mouse_abs(ax, ay, 0x0001 | 0x8000 | 0x4000)
+                time.sleep(0.015)
                 if action_type in {"click", "click_element"}:
-                    user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
-                    time.sleep(0.03)
-                    user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+                    self._send_mouse_abs(ax, ay, 0x0002 | 0x8000 | 0x4000)  # LEFTDOWN
+                    time.sleep(0.025)
+                    self._send_mouse_abs(ax, ay, 0x0004 | 0x8000 | 0x4000)  # LEFTUP
                 elif action_type == "double_click":
                     for _ in range(2):
-                        user32.mouse_event(0x0002, 0, 0, 0, 0)
+                        self._send_mouse_abs(ax, ay, 0x0002 | 0x8000 | 0x4000)
                         time.sleep(0.02)
-                        user32.mouse_event(0x0004, 0, 0, 0, 0)
-                        time.sleep(0.05)
+                        self._send_mouse_abs(ax, ay, 0x0004 | 0x8000 | 0x4000)
+                        time.sleep(0.045)
                 elif action_type == "right_click":
-                    user32.mouse_event(0x0008, 0, 0, 0, 0)  # RIGHTDOWN
-                    time.sleep(0.03)
-                    user32.mouse_event(0x0010, 0, 0, 0, 0)  # RIGHTUP
-                return {"status": "ok", "driver": "win32_ctypes", "action_type": action_type, "x": x, "y": y}
+                    self._send_mouse_abs(ax, ay, 0x0008 | 0x8000 | 0x4000)  # RIGHTDOWN
+                    time.sleep(0.025)
+                    self._send_mouse_abs(ax, ay, 0x0010 | 0x8000 | 0x4000)  # RIGHTUP
+                return {
+                    "status": "ok",
+                    "driver": "win32_sendinput_virtualdesk",
+                    "action_type": action_type,
+                    "x": x,
+                    "y": y,
+                    "abs_x": ax,
+                    "abs_y": ay,
+                }
 
             if action_type == "scroll":
                 delta = int(params.get("delta", -240))
@@ -115,7 +130,6 @@ class DesktopDriver:
                 return {"status": "ok", "driver": "win32_ctypes", "action_type": "scroll", "delta": delta}
 
             if action_type in {"type_text", "hotkey"}:
-                # Prefer pyautogui for reliable Unicode & hotkey combos on Windows x64
                 import pyautogui
 
                 pyautogui.FAILSAFE = True
@@ -132,9 +146,38 @@ class DesktopDriver:
         except Exception as exc:
             return {"status": "error", "driver": "win32_ctypes", "message": str(exc)}
 
-    def _move_cursor_smooth(self, user32: Any, target_x: int, target_y: int) -> None:
+    def _send_mouse_abs(self, abs_x: int, abs_y: int, flags: int) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+        inp = INPUT(type=0, u=_U(mi=MOUSEINPUT(dx=abs_x, dy=abs_y, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=0)))
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+    def _move_cursor_smooth(
+        self, user32: Any, target_x: int, target_y: int, vrect: dict[str, int] | None = None
+    ) -> None:
+        from holi.grounding.capture import get_virtual_desktop_rect, physical_to_virtual_absolute
+
+        vrect = vrect or get_virtual_desktop_rect()
         if not self.smooth_mouse:
-            user32.SetCursorPos(target_x, target_y)
+            ax, ay = physical_to_virtual_absolute(target_x, target_y, vrect)
+            self._send_mouse_abs(ax, ay, 0x0001 | 0x8000 | 0x4000)
             return
 
         import ctypes
@@ -146,11 +189,12 @@ class DesktopDriver:
         user32.GetCursorPos(ctypes.byref(pt))
         sx, sy = pt.x, pt.y
         dist = math.hypot(target_x - sx, target_y - sy)
-        steps = max(6, min(32, int(dist / 35) + 6))
-        sleep_s = (self.duration_ms / 1000.0) / steps
+        steps = max(5, min(22, int(dist / 50) + 5))
+        sleep_s = (min(self.duration_ms, 180) / 1000.0) / steps
         for i in range(1, steps + 1):
             t = ease_in_out_cubic(i / steps)
             nx = int(round(sx + (target_x - sx) * t))
             ny = int(round(sy + (target_y - sy) * t))
-            user32.SetCursorPos(nx, ny)
+            ax, ay = physical_to_virtual_absolute(nx, ny, vrect)
+            self._send_mouse_abs(ax, ay, 0x0001 | 0x8000 | 0x4000)
             time.sleep(sleep_s)

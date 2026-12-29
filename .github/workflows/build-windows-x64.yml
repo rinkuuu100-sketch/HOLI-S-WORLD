@@ -61,26 +61,44 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v3.0.0
+      - name: Publish GitHub Release v4.0.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.0
-          name: "Holi (होली) v3.0.0 — Compact Voice-First + Model Dropdown & API Test"
+          tag_name: v4.0.0
+          name: "Holi (होली) v4.0.0 — Low-Latency Voice, DPI Click Fix, EN/HI UI, Speaker Lock & Hologram Overlay"
           body: |
-            ## Holi (होली) v3.0.0 — छोटा, स्मूथ और पूरी तरह Voice-First!
+            ## Holi (होली) v4.0.0 — Windows 10/11 (64-bit / x64)
 
-            ### v3.0.0 में सभी बड़े सुधार:
-            - **Compact Mini Window (`440×670`):** अब भारी-भरकम बड़ा इंटरफ़ेस नहीं — छोटा, साफ़, फ्लोटिंग वॉइस असिस्टेंट (**Always-on-Top Pin** और ज़रूरत होने पर **Expand Studio** बटन)।
-            - **100% Voice-First कंट्रोल:** बड़ा Live Audio-Reactive Orb + **Live Mic Level Bar** + ग्लोबल शॉर्टकट (**`Ctrl+Shift+Space`** बोलने के लिए, **`Alt+Space`** दिखाने/छिपाने के लिए, **`Alt+Shift+Q`** इमरजेंसी STOP)। टेक्स्ट बॉक्स अब डिफ़ॉल्ट रूप से छुपा है (छोटा कीबोर्ड आइकन दबाने पर खुलता है)।
-            - **Settings API Key Save Bug फिक्स:** `AIza...` key डालने पर **auto-detect**, साफ **`✓ Key Saved (AIza•••xxxx)`** बैज, **Show/Hide**, और **Remove Key** बटन।
-            - **Cloud Model Dropdown (`<select>`):** अब हर प्रोवाइडर (Gemini / OpenAI / Anthropic) के लिए मॉडल चुनने का पूरा ड्रॉपडाउन + Custom मॉडल विकल्प!
-            - **असली `Test API & Load Models` बटन:** आपकी API Key को तुरंत टेस्ट करके आपके अकाउंट के **सभी उपलब्ध लाइव मॉडल्स** ड्रॉपडाउन में लोड करता है!
+            ### What's New & Fixed in v4.0.0:
+            1. **Ultra-Low-Latency Voice Response (Audio Streaming & Playback Sync Fix):**
+               - Dedicated `AudioWorklet` (`pcm-worklet.js`) emitting 32 ms 16 kHz PCM frames (replacing heavy buffering).
+               - Parallel decoupled WebSocket senders (audio, text, vision no longer block each other).
+               - Pre-warmed 24 kHz interactive `AudioContext` with tight 5 ms lead-in scheduling and live `ttfa` latency badge.
+               - Defaults to `thinking_level: "minimal"` on `gemini-live-1` for fastest voice start.
+            2. **DPI-Aware UI Grounding & Accurate Clicking:**
+               - Per-Monitor DPI Awareness v2 + exact multi-monitor virtual desktop offsets (`SendInput` `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`).
+               - New `inspect_screen_elements` & `click_element` tools so Holi matches exact UIA/SoM labels instead of guessing raw coordinates.
+               - Live Monitor DPI readout in Settings.
+            3. **Full UI Localization (English & हिन्दी — Strictly Decoupled from AI Voice):**
+               - Instant **English / हिन्दी** UI switcher in Settings.
+               - AI Voice Language defaults to **Auto-Detect All Languages** so changing the UI language never restricts what languages Holi understands or speaks.
+            4. **100% Local Owner Voice Lock (Speaker Verification + VAD):**
+               - Record 3–5 short voice samples saved locally as your voiceprint (`%APPDATA%\Holi\voiceprint.npy`).
+               - Real-time cosine similarity filtering against configurable threshold (`0.40`–`0.95`) ignores other voices before forwarding to Gemini.
+               - Built-in zero-dependency NumPy Log-Mel voiceprint & energy/ZCR VAD work out-of-the-box; optional Silero VAD ONNX & ECAPA-TDNN ONNX supported.
+            5. **Local Wake-Word Detection (OpenWakeWord):**
+               - Supports built-in phrases (`hey_jarvis`, `alexa`, `hey_mycroft`) and drop-in custom `hey_holi.onnx` path.
+               - Pipeline: Wake Word → VAD → Owner Speaker Verification → Gemini Live. *(Note: OpenWakeWord does not bundle a pre-trained "Hey Holi" model; install optional `openwakeword` + supply `hey_holi.onnx` for custom phrase.)*
+            6. **Live Captions / Subtitles (`CC` Toggle):**
+               - Dedicated **CC** button right in the voice UI (persisted in Settings) displaying real-time captions for both your speech and Holi's responses.
+            7. **Transparent Always-on-Top Floating Hologram Overlay:**
+               - Lightweight frameless draggable animated Canvas hologram avatar reacting to `idle`, `listening`, `acting`, `speaking`, and live audio levels on top of Windows apps.
 
-            ### डाउनलोड फाइल्स (Windows 10/11 x64):
-            - **Holi-3.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-3.0.0-x64.exe** — Portable Standalone (बिना इंस्टॉल किए सीधे चलाएँ)
+            ### Downloads (Windows 10/11 x64):
+            - **Holi-4.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.0.0-x64.exe** — Portable Standalone (run directly without installing)
           files: |
-            desktop/release/Holi-3.0.0-x64.exe
-            desktop/release/Holi-Portable-3.0.0-x64.exe
+            desktop/release/Holi-4.0.0-x64.exe
+            desktop/release/Holi-Portable-4.0.0-x64.exe
           draft: false
           prerelease: false

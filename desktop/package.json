@@ -1,6 +1,6 @@
 {
   "name": "holi-desktop",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "Holi (होली) — Unified Windows 10/11 x64 Computer-Use Agent OS",
   "main": "electron/main.cjs",
   "scripts": {

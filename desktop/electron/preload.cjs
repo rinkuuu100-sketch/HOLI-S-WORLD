@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld("holiDesktop", {
   getPlatform: () => ipcRenderer.invoke("holi:get-platform"),
   setWindowMode: (mode) => ipcRenderer.invoke("holi:set-window-mode", mode),
   togglePin: () => ipcRenderer.invoke("holi:toggle-pin"),
+  setOverlay: (enabled) => ipcRenderer.invoke("holi:set-overlay", Boolean(enabled)),
+  sendOverlayState: (payload) => ipcRenderer.send("holi:overlay-state", payload),
   onEmergencyStop: (cb) => {
     const handler = () => cb();
     ipcRenderer.on("holi:emergency-stop", handler);

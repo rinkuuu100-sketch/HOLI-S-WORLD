@@ -9,6 +9,7 @@ import {
   Mic,
   Minimize2,
   OctagonX,
+  Orbit,
   Pin,
   Plug,
   RotateCcw,
@@ -41,9 +42,10 @@ import type {
 type TabId = "live" | "studio" | "grounding" | "workflows" | "code" | "browser" | "memory" | "mcp" | "settings";
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>("hi");
+  const [lang, setLang] = useState<Lang>("en");
   const [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [overlayEnabled, setOverlayEnabled] = useState(false);
   const [tab, setTab] = useState<TabId>("live");
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [settings, setSettings] = useState<Record<string, any> | null>(null);
@@ -70,6 +72,12 @@ export default function App() {
       const [st, cfg] = await Promise.all([api.status(), api.getSettings()]);
       setStatus(st);
       setSettings(cfg);
+      if (st.app_language === "hi" || st.app_language === "en") {
+        setLang(st.app_language);
+      }
+      if (typeof cfg.hologram_overlay_enabled === "boolean") {
+        setOverlayEnabled(cfg.hologram_overlay_enabled);
+      }
     } catch {}
   };
 
@@ -87,8 +95,13 @@ export default function App() {
         api.listWindows(),
       ]);
       setStatus(st);
-      setLang((st.app_language as Lang) || "hi");
+      setLang(st.app_language === "hi" ? "hi" : "en");
       setSettings(cfg);
+      const ov = Boolean(cfg?.hologram_overlay_enabled);
+      setOverlayEnabled(ov);
+      if (ov) {
+        (window as any).holiDesktop?.setOverlay?.(true);
+      }
       setRuns(rList);
       if (rList.length > 0 && !activeRun) setActiveRun(rList[0]);
       setWorkflows(wList);
@@ -144,9 +157,41 @@ export default function App() {
     if (typeof res === "boolean") setPinned(res);
   };
 
+  const handleToggleOverlay = async (nextVal?: boolean) => {
+    const next = typeof nextVal === "boolean" ? nextVal : !overlayEnabled;
+    setOverlayEnabled(next);
+    try {
+      await (window as any).holiDesktop?.setOverlay?.(next);
+    } catch {}
+    try {
+      const updated = await api.updateSettings({ hologram_overlay_enabled: next });
+      setSettings(updated);
+    } catch {}
+  };
+
+  const handleLangChange = async (nextLang: Lang) => {
+    setLang(nextLang);
+    try {
+      // Strictly changes UI language ONLY — never modifies providers.live_language
+      const updated = await api.updateSettings({ app_language: nextLang });
+      setSettings(updated);
+      const st = await api.status();
+      setStatus(st);
+    } catch {}
+  };
+
   const handleSaveSettings = async (patch: Record<string, any>) => {
     const updated = await api.updateSettings(patch);
     setSettings(updated);
+    if (patch.app_language === "hi" || patch.app_language === "en") {
+      setLang(patch.app_language);
+    }
+    if (typeof patch.hologram_overlay_enabled === "boolean") {
+      setOverlayEnabled(patch.hologram_overlay_enabled);
+      try {
+        await (window as any).holiDesktop?.setOverlay?.(patch.hologram_overlay_enabled);
+      } catch {}
+    }
     const st = await api.status();
     setStatus(st);
     return updated;
@@ -181,7 +226,7 @@ export default function App() {
     { id: "settings", label: t.nav.settings, icon: Settings },
   ];
 
-  /* ---------- DEFAULT COMPACT MODE (Sleek 440×670 Floating Voice Companion) ---------- */
+  /* ---------- DEFAULT COMPACT MODE (Sleek 440×690 Floating Voice Companion) ---------- */
   if (!expanded) {
     return (
       <div className="flex h-screen flex-col overflow-hidden bg-[#0B0D14] text-slate-100">
@@ -198,7 +243,7 @@ export default function App() {
               <button
                 onClick={() => setTab("live")}
                 className="rounded-lg p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
-                title="Back to Voice"
+                title={t.backToVoice}
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
@@ -209,14 +254,23 @@ export default function App() {
             )}
             <span className="text-sm font-bold">
               <span className="holi-gradient-text">Holi</span>{" "}
-              <span className="text-[11px] font-normal text-slate-400">v{status?.version ?? "3.0.0"}</span>
+              <span className="text-[11px] font-normal text-slate-400">v{status?.version ?? "4.0.0"}</span>
             </span>
           </div>
 
           <div className="flex items-center gap-1">
             <button
+              onClick={() => handleToggleOverlay()}
+              title={t.overlayBtn}
+              className={`rounded-lg p-1.5 transition ${
+                overlayEnabled ? "bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/40" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              <Orbit className="h-3.5 w-3.5" />
+            </button>
+            <button
               onClick={handleTogglePin}
-              title={pinned ? "Unpin" : "Keep on top"}
+              title={pinned ? t.unpin : t.pinOnTop}
               className={`rounded-lg p-1.5 transition ${
                 pinned ? "bg-pink-500/20 text-pink-300" : "text-slate-400 hover:bg-slate-800 hover:text-white"
               }`}
@@ -225,7 +279,7 @@ export default function App() {
             </button>
             <button
               onClick={() => setTab(tab === "settings" ? "live" : "settings")}
-              title="Settings"
+              title={t.settingsTitle}
               className={`rounded-lg p-1.5 transition ${
                 tab === "settings" ? "bg-cyan-500/20 text-cyan-200" : "text-slate-400 hover:bg-slate-800 hover:text-white"
               }`}
@@ -234,7 +288,7 @@ export default function App() {
             </button>
             <button
               onClick={handleToggleExpand}
-              title="Expand full Studio"
+              title={t.expandStudio}
               className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -242,7 +296,7 @@ export default function App() {
             {status?.is_killed ? (
               <button
                 onClick={handleResetKill}
-                title="Reset Safety"
+                title={t.resetSafety}
                 className="ml-1 rounded-lg bg-emerald-500/20 p-1.5 text-emerald-300"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -250,7 +304,7 @@ export default function App() {
             ) : (
               <button
                 onClick={handleKill}
-                title="Emergency STOP (Alt+Shift+Q)"
+                title={`${t.emergencyStop} (Alt+Shift+Q)`}
                 className="ml-1 rounded-lg bg-rose-600 p-1.5 text-white hover:bg-rose-500"
               >
                 <OctagonX className="h-3.5 w-3.5" />
@@ -264,6 +318,10 @@ export default function App() {
           {tab === "settings" ? (
             <SettingsView
               compact
+              lang={lang}
+              onLangChange={handleLangChange}
+              overlayEnabled={overlayEnabled}
+              onToggleOverlay={handleToggleOverlay}
               settings={settings}
               onSave={handleSaveSettings}
               onTest={(payload) => api.testConnection(payload)}
@@ -302,7 +360,7 @@ export default function App() {
           </div>
           <button
             onClick={handleToggleExpand}
-            title="Back to Mini Voice Mode"
+            title={t.miniMode}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
             <Minimize2 className="h-4 w-4" />
@@ -332,15 +390,26 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-800/80 bg-[#0E111B]/80 px-5 py-2.5">
           <div className="flex items-center gap-2">
-            <Badge tone="emerald">v{status?.version ?? "3.0.0"}</Badge>
-            <Badge tone="cyan">Alt+Space Show/Hide • Ctrl+Shift+Space Voice</Badge>
+            <Badge tone="emerald">v{status?.version ?? "4.0.0"}</Badge>
+            <Badge tone="cyan">Alt+Space • Ctrl+Shift+Space</Badge>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => handleToggleOverlay()}
+              title={t.overlayBtn}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition ${
+                overlayEnabled
+                  ? "border-violet-500/50 bg-violet-500/20 text-violet-200"
+                  : "border-slate-700 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              <Orbit className="h-3.5 w-3.5" /> {t.overlayBtn}
+            </button>
             <button onClick={handleToggleExpand} className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800">
-              Mini Mode
+              {t.miniMode}
             </button>
             <button onClick={handleKill} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1 text-xs font-bold text-white">
-              <OctagonX className="h-3.5 w-3.5" /> STOP
+              <OctagonX className="h-3.5 w-3.5" /> {t.emergencyStop}
             </button>
           </div>
         </header>
@@ -412,7 +481,15 @@ export default function App() {
           )}
           {tab === "mcp" && <McpView manifest={mcpManifest} />}
           {tab === "settings" && (
-            <SettingsView settings={settings} onSave={handleSaveSettings} onTest={(payload) => api.testConnection(payload)} />
+            <SettingsView
+              lang={lang}
+              onLangChange={handleLangChange}
+              overlayEnabled={overlayEnabled}
+              onToggleOverlay={handleToggleOverlay}
+              settings={settings}
+              onSave={handleSaveSettings}
+              onTest={(payload) => api.testConnection(payload)}
+            />
           )}
         </main>
       </div>
@@ -445,3 +522,4 @@ export default function App() {
     </div>
   );
 }
+

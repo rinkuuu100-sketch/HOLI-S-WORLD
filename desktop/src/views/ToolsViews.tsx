@@ -1,6 +1,22 @@
-import React, { useState } from "react";
-import { BookOpen, Globe, Loader2, Play, Plus, Plug, Save, Terminal } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import {
+  BookOpen,
+  Globe,
+  Loader2,
+  Mic,
+  Monitor,
+  Play,
+  Plus,
+  Plug,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 import { Badge, riskTone } from "../components/Badge";
+import { api } from "../lib/api";
+import { copy, type Lang } from "../lib/i18n";
 import type { MemoryEntry } from "../types/holi";
 
 /* ---------- Open Interpreter Code Console ---------- */
@@ -244,7 +260,7 @@ export function McpView({ manifest }: { manifest: any | null }) {
   );
 }
 
-/* ---------- Settings & Providers (v3.0 — Dropdown Models + Real API Test + Reliable Key Save) ---------- */
+/* ---------- Settings & Providers (v4.0 — EN/HI i18n, Decoupled AI Voice, Local Voice Lock, Wake Word, Captions, Hologram, DPI) ---------- */
 const PROVIDER_MODELS: Record<string, string[]> = {
   gemini: [
     "gemini-live-1",
@@ -260,13 +276,74 @@ const PROVIDER_MODELS: Record<string, string[]> = {
   none: [],
 };
 
+function bytesToB64Local(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+async function recordPcm16kSample(durationMs = 2500): Promise<string> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  const ctx = new AudioContext();
+  const chunks: Float32Array[] = [];
+  let src: MediaStreamAudioSourceNode | null = null;
+  let proc: ScriptProcessorNode | null = null;
+  try {
+    src = ctx.createMediaStreamSource(stream);
+    proc = ctx.createScriptProcessor(2048, 1, 1);
+    proc.onaudioprocess = (ev) => {
+      const ch = ev.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(ch));
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    await new Promise((r) => setTimeout(r, durationMs));
+  } finally {
+    try {
+      proc?.disconnect();
+      src?.disconnect();
+    } catch {}
+    stream.getTracks().forEach((t) => t.stop());
+    const inRate = ctx.sampleRate || 48000;
+    try {
+      await ctx.close();
+    } catch {}
+    const total = chunks.reduce((acc, a) => acc + a.length, 0);
+    const merged = new Float32Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    const targetRate = 16000;
+    const ratio = inRate / targetRate;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return bytesToB64Local(new Uint8Array(pcm.buffer));
+  }
+}
+
 export function SettingsView({
   settings,
+  lang = "en",
+  onLangChange,
+  overlayEnabled = false,
+  onToggleOverlay,
   onSave,
   onTest,
   compact = false,
 }: {
   settings: Record<string, any> | null;
+  lang?: Lang;
+  onLangChange?: (next: Lang) => void;
+  overlayEnabled?: boolean;
+  onToggleOverlay?: (next: boolean) => void;
   onSave: (patch: Record<string, any>) => Promise<Record<string, any> | void>;
   onTest: (payload: { provider: string; api_key?: string; base_url?: string; model?: string }) => Promise<{
     ok: boolean;
@@ -277,6 +354,8 @@ export function SettingsView({
   }>;
   compact?: boolean;
 }) {
+  const ts = copy[lang].settings;
+
   const [cloudProvider, setCloudProvider] = useState<string>("gemini");
   const [cloudModel, setCloudModel] = useState<string>("gemini-live-1");
   const [customModel, setCustomModel] = useState<string>("");
@@ -286,9 +365,29 @@ export function SettingsView({
   const [keyPreview, setKeyPreview] = useState<string>("");
   const [liveModel, setLiveModel] = useState<string>("gemini-live-1");
   const [liveVoice, setLiveVoice] = useState<string>("Fola");
-  const [liveLang, setLiveLang] = useState<string>("hi-IN");
+  const [liveLang, setLiveLang] = useState<string>("auto");
   const [defaultBackend, setDefaultBackend] = useState<string>("local_windows");
   const [availableModels, setAvailableModels] = useState<string[]>(PROVIDER_MODELS.gemini);
+
+  const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(true);
+  const [hologramEnabled, setHologramEnabled] = useState<boolean>(overlayEnabled);
+
+  // Local Voice Security & Wake Word
+  const [speakerEnabled, setSpeakerEnabled] = useState<boolean>(false);
+  const [speakerThreshold, setSpeakerThreshold] = useState<number>(0.72);
+  const [speakerEnrolled, setSpeakerEnrolled] = useState<boolean>(false);
+  const [sampleCount, setSampleCount] = useState<number>(0);
+  const [speakerBackend, setSpeakerBackend] = useState<string>("builtin_logmel_voiceprint");
+  const [vadBackend, setVadBackend] = useState<string>("builtin_energy_zcr");
+  const [wakeEnabled, setWakeEnabled] = useState<boolean>(false);
+  const [wakeModel, setWakeModel] = useState<string>("hey_jarvis");
+  const [wakeCustomPath, setWakeCustomPath] = useState<string>("");
+  const [wakeBackend, setWakeBackend] = useState<string>("not_loaded");
+  const [wakeBuiltinList, setWakeBuiltinList] = useState<string[]>(["hey_holi_custom", "hey_jarvis", "alexa", "hey_mycroft"]);
+  const [enrolling, setEnrolling] = useState<boolean>(false);
+  const [voiceMsg, setVoiceMsg] = useState<string>("");
+
+  const [monitorInfo, setMonitorInfo] = useState<{ width: number; height: number; dpi: number; scale: number } | null>(null);
 
   const [localEnabled, setLocalEnabled] = useState<boolean>(false);
   const [localUrl, setLocalUrl] = useState<string>("http://127.0.0.1:11434/v1");
@@ -303,7 +402,41 @@ export function SettingsView({
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
+    setHologramEnabled(overlayEnabled);
+  }, [overlayEnabled]);
+
+  useEffect(() => {
+    api.monitorInfo()
+      .then((m) =>
+        setMonitorInfo({
+          width: m.primary.width,
+          height: m.primary.height,
+          dpi: m.dpi,
+          scale: m.scale_percent,
+        })
+      )
+      .catch(() => {});
+    api.voiceStatus()
+      .then((v) => {
+        setVadBackend(v.vad.backend);
+        setSpeakerEnrolled(v.speaker.enrolled);
+        setSampleCount(v.speaker.sample_count);
+        setSpeakerBackend(v.speaker.backend);
+        setSpeakerEnabled(v.speaker.enabled);
+        setSpeakerThreshold(v.speaker.threshold);
+        setWakeEnabled(v.wake_word.enabled);
+        setWakeModel(v.wake_word.model_name || "hey_jarvis");
+        setWakeCustomPath(v.wake_word.custom_onnx_path || "");
+        setWakeBackend(v.wake_word.backend);
+        if (v.wake_word.builtin_models?.length) {
+          setWakeBuiltinList(v.wake_word.builtin_models);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (!settings) return;
     const p = settings.providers ?? {};
     const prov = p.cloud_provider || "gemini";
@@ -319,8 +452,23 @@ export function SettingsView({
     setKeyPreview(p.cloud_key_preview || "");
     setLiveModel(p.live_model || "gemini-live-1");
     setLiveVoice(p.live_voice || "Fola");
-    setLiveLang(p.live_language || "hi-IN");
+    setLiveLang(p.live_language || "auto");
     setDefaultBackend(settings.default_backend || "local_windows");
+    setCaptionsEnabled(settings.live_captions_enabled !== false);
+    if (typeof settings.hologram_overlay_enabled === "boolean") {
+      setHologramEnabled(settings.hologram_overlay_enabled);
+    }
+    if (typeof settings.speaker_verification_enabled === "boolean") {
+      setSpeakerEnabled(settings.speaker_verification_enabled);
+    }
+    if (typeof settings.speaker_threshold === "number") {
+      setSpeakerThreshold(settings.speaker_threshold);
+    }
+    if (typeof settings.wake_word_enabled === "boolean") {
+      setWakeEnabled(settings.wake_word_enabled);
+    }
+    if (settings.wake_word_model) setWakeModel(settings.wake_word_model);
+    if (typeof settings.custom_wake_word_path === "string") setWakeCustomPath(settings.custom_wake_word_path);
     setLocalEnabled(Boolean(p.local_enabled));
     setLocalUrl(p.local_base_url || "http://127.0.0.1:11434/v1");
     setLocalModel(p.local_model || "qwen2.5-vl:7b");
@@ -347,6 +495,14 @@ export function SettingsView({
     setSavedMsg("");
     try {
       const patch: Record<string, any> = {
+        app_language: lang,
+        live_captions_enabled: captionsEnabled,
+        hologram_overlay_enabled: hologramEnabled,
+        speaker_verification_enabled: speakerEnabled,
+        speaker_threshold: speakerThreshold,
+        wake_word_enabled: wakeEnabled,
+        wake_word_model: wakeModel,
+        custom_wake_word_path: wakeCustomPath.trim(),
         default_backend: defaultBackend,
         omniparser_endpoint: omniUrl.trim(),
         e2b_sandbox_url: e2bUrl.trim(),
@@ -373,7 +529,7 @@ export function SettingsView({
         setHasSavedKey(true);
       }
       setCloudKeyInput("");
-      setSavedMsg("✓ Settings और API Key सफलतापूर्वक सेव हो गईं!");
+      setSavedMsg(`✓ ${ts.savedOk}`);
       setTimeout(() => setSavedMsg(""), 4000);
     } catch (err: any) {
       setErrorMsg(`Save failed: ${err?.message || err}`);
@@ -391,7 +547,7 @@ export function SettingsView({
       setKeyPreview("");
       setCloudKeyInput("");
       setTestResult(null);
-      setSavedMsg("Saved API Key हटा दी गई।");
+      setSavedMsg(lang === "hi" ? "सेव की गई API Key हटा दी गई।" : "Saved API key removed.");
       setTimeout(() => setSavedMsg(""), 3000);
     } catch (err: any) {
       setErrorMsg(String(err?.message || err));
@@ -405,7 +561,6 @@ export function SettingsView({
     setTestResult(null);
     setErrorMsg("");
     try {
-      // Save entered key automatically so user never loses it after a successful test
       const res = await onTest({
         provider: cloudProvider === "none" ? "gemini" : cloudProvider,
         api_key: cloudKeyInput.trim(),
@@ -432,24 +587,88 @@ export function SettingsView({
     }
   };
 
+  const handleEnrollSample = async () => {
+    setEnrolling(true);
+    setVoiceMsg("");
+    try {
+      const b64 = await recordPcm16kSample(2500);
+      const res = await api.voiceEnrollSample(b64);
+      if (res.ok) {
+        setSpeakerEnrolled(Boolean(res.enrolled));
+        setSampleCount(res.sample_count ?? sampleCount + 1);
+        if (res.backend) setSpeakerBackend(res.backend);
+        setVoiceMsg(
+          lang === "hi"
+            ? `✓ आवाज़ सैंपल सेव हो गया (${res.sample_count}/5)`
+            : `✓ Voice sample saved (${res.sample_count}/5)`
+        );
+      } else {
+        setVoiceMsg(`✕ ${res.error || "Sample failed"}`);
+      }
+    } catch (err: any) {
+      setVoiceMsg(`✕ ${err?.message || err}`);
+    } finally {
+      setEnrolling(false);
+    }
+  };
+
+  const handleClearVoice = async () => {
+    try {
+      await api.voiceEnrollClear();
+      setSpeakerEnrolled(false);
+      setSampleCount(0);
+      setVoiceMsg(lang === "hi" ? "वॉइसप्रिंट हटा दिया गया।" : "Voiceprint cleared.");
+    } catch (err: any) {
+      setVoiceMsg(`✕ ${err?.message || err}`);
+    }
+  };
+
   const dropdownList =
     availableModels.length > 0 ? availableModels : PROVIDER_MODELS[cloudProvider] ?? ["gemini-live-1"];
 
   return (
     <div className={`glass-panel space-y-4 rounded-2xl ${compact ? "p-4" : "max-w-3xl p-5"}`}>
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold text-white">AI Provider, Model & API Settings</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-white">{ts.heading}</h2>
         {hasSavedKey ? (
-          <Badge tone="emerald">✓ Key Saved ({keyPreview || "active"})</Badge>
+          <Badge tone="emerald">✓ {ts.keySaved} ({keyPreview || "active"})</Badge>
         ) : (
-          <Badge tone="amber">API Key Required</Badge>
+          <Badge tone="amber">{ts.keyRequired}</Badge>
         )}
+      </div>
+
+      {/* UI Language Switcher (Strictly UI only — NEVER changes AI conversation language) */}
+      <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-indigo-200">{ts.uiLanguage}</div>
+          <div className="flex overflow-hidden rounded-lg border border-slate-700 bg-[#0B0E17] text-xs">
+            <button
+              type="button"
+              onClick={() => onLangChange?.("en")}
+              className={`px-3 py-1 font-medium transition ${
+                lang === "en" ? "bg-indigo-500 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              onClick={() => onLangChange?.("hi")}
+              className={`px-3 py-1 font-medium transition ${
+                lang === "hi" ? "bg-indigo-500 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              हिन्दी
+            </button>
+          </div>
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-400">{ts.uiLanguageHint}</p>
       </div>
 
       {/* Cloud Provider & Model Dropdown */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-xs text-slate-300">
-          Cloud Provider
+          {ts.cloudProvider}
           <select
             value={cloudProvider}
             onChange={(e) => handleProviderChange(e.target.value)}
@@ -464,7 +683,7 @@ export function SettingsView({
         </label>
 
         <label className="text-xs text-slate-300">
-          Cloud Model Name
+          {ts.cloudModel}
           {cloudProvider === "custom" || cloudModel === "__custom__" ? (
             <div className="mt-1 flex gap-1.5">
               <input
@@ -477,6 +696,7 @@ export function SettingsView({
               />
               {cloudModel === "__custom__" && (
                 <button
+                  type="button"
                   onClick={() => setCloudModel(dropdownList[0] || "gemini-live-1")}
                   className="rounded-xl border border-slate-700 px-2 text-[10px] text-slate-300"
                 >
@@ -495,7 +715,7 @@ export function SettingsView({
                   {m}
                 </option>
               ))}
-              <option value="__custom__">Custom model name...</option>
+              <option value="__custom__">{ts.customModel}</option>
             </select>
           )}
         </label>
@@ -504,10 +724,10 @@ export function SettingsView({
       {/* API Key Input + Show/Hide + Clear */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs text-slate-300">
-          <span>API Key (सिर्फ़ आपके Windows PC पर सेव होती है)</span>
+          <span>{ts.apiKeyLabel}</span>
           {hasSavedKey && (
-            <button onClick={clearSavedKey} className="text-[11px] text-rose-300 hover:underline">
-              Remove Saved Key
+            <button type="button" onClick={clearSavedKey} className="text-[11px] text-rose-300 hover:underline">
+              {ts.removeKey}
             </button>
           )}
         </div>
@@ -516,18 +736,15 @@ export function SettingsView({
             type={showKey ? "text" : "password"}
             value={cloudKeyInput}
             onChange={(e) => setCloudKeyInput(e.target.value)}
-            placeholder={
-              hasSavedKey
-                ? `Saved: ${keyPreview} — नई key बदलने के लिए यहाँ पेस्ट करें`
-                : "AIza... (Google AI Studio API Key यहाँ पेस्ट करें)"
-            }
+            placeholder={hasSavedKey ? `Saved: ${keyPreview}` : "AIza... (Google AI Studio API Key)"}
             className="flex-1 rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
           />
           <button
+            type="button"
             onClick={() => setShowKey((s) => !s)}
             className="rounded-xl border border-slate-700 bg-slate-800/80 px-3 text-[11px] text-slate-200"
           >
-            {showKey ? "Hide" : "Show"}
+            {showKey ? ts.hide : ts.show}
           </button>
         </div>
       </div>
@@ -535,20 +752,22 @@ export function SettingsView({
       {/* Test + Save Buttons */}
       <div className="flex flex-wrap items-center gap-2">
         <button
+          type="button"
           onClick={save}
           disabled={saving}
           className="holi-gradient-bg inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
         >
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-          {saving ? "Saving..." : "Save Settings"}
+          {saving ? ts.saving : ts.save}
         </button>
         <button
+          type="button"
           onClick={testApi}
           disabled={testing}
           className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
         >
           {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-          {testing ? "Testing..." : "Test API & Load Models"}
+          {testing ? ts.testing : ts.testApi}
         </button>
       </div>
 
@@ -569,18 +788,18 @@ export function SettingsView({
       {/* Live Voice Preferences */}
       <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-3 sm:grid-cols-2">
         <label className="text-xs text-slate-300">
-          Live Voice Model
+          {ts.liveModel}
           <select
             value={liveModel}
             onChange={(e) => setLiveModel(e.target.value)}
             className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
           >
-            <option value="gemini-live-1">gemini-live-1 (Hindi + 70 langs)</option>
+            <option value="gemini-live-1">gemini-live-1 (Low Latency + 70 langs)</option>
             <option value="gemini-live-duplex-1">gemini-live-duplex-1 (Preview)</option>
           </select>
         </label>
         <label className="text-xs text-slate-300">
-          Voice Name
+          {ts.voiceName}
           <select
             value={liveVoice}
             onChange={(e) => setLiveVoice(e.target.value)}
@@ -594,39 +813,172 @@ export function SettingsView({
           </select>
         </label>
         <label className="text-xs text-slate-300">
-          Spoken Language
+          {ts.aiLanguage}
           <select
             value={liveLang}
             onChange={(e) => setLiveLang(e.target.value)}
             className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
           >
+            <option value="auto">{ts.aiLanguageAuto}</option>
             <option value="hi-IN">हिन्दी / Hinglish (India)</option>
             <option value="en-IN">English (India)</option>
             <option value="en-US">English (US)</option>
           </select>
         </label>
         <label className="text-xs text-slate-300">
-          Default PC Control Mode
+          {ts.pcControlMode}
           <select
             value={defaultBackend}
             onChange={(e) => setDefaultBackend(e.target.value)}
             className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0B0E17] px-3 py-2 text-xs text-slate-100"
           >
-            <option value="local_windows">Live Windows PC (Real Control)</option>
-            <option value="dry_run_sandbox">Safe Sandbox (Test Only)</option>
+            <option value="local_windows">{ts.livePc}</option>
+            <option value="dry_run_sandbox">{ts.sandbox}</option>
           </select>
         </label>
       </div>
 
+      {/* Captions & Floating Hologram Overlay */}
+      <div className="space-y-2 border-t border-slate-800 pt-3 text-xs text-slate-200">
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0D111C] px-3 py-2">
+          <span>{ts.liveCaptions}</span>
+          <input type="checkbox" checked={captionsEnabled} onChange={(e) => setCaptionsEnabled(e.target.checked)} />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0D111C] px-3 py-2">
+          <span className="inline-flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+            {ts.hologramOverlay}
+          </span>
+          <input
+            type="checkbox"
+            checked={hologramEnabled}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setHologramEnabled(next);
+              onToggleOverlay?.(next);
+            }}
+          />
+        </label>
+      </div>
+
+      {/* Local Voice Lock & Wake Word (100% Offline) */}
+      <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-xs text-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-semibold text-emerald-200">
+            <ShieldCheck className="h-4 w-4" />
+            {ts.voiceSecurityTitle}
+          </div>
+          <Badge tone={speakerEnrolled ? "emerald" : "slate"}>
+            {speakerEnrolled ? `${ts.enrolledBadge} (${sampleCount}/5)` : ts.notEnrolledBadge}
+          </Badge>
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={speakerEnabled} onChange={(e) => setSpeakerEnabled(e.target.checked)} />
+          <span>{ts.speakerVerifyToggle}</span>
+        </label>
+
+        <div className="space-y-1">
+          <div className="flex justify-between text-[11px] text-slate-400">
+            <span>{ts.thresholdLabel}</span>
+            <span className="font-mono text-emerald-300">{speakerThreshold.toFixed(2)}</span>
+          </div>
+          <input
+            type="range"
+            min={0.4}
+            max={0.95}
+            step={0.01}
+            value={speakerThreshold}
+            onChange={(e) => setSpeakerThreshold(parseFloat(e.target.value))}
+            className="w-full accent-emerald-400"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={enrolling}
+            onClick={handleEnrollSample}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+          >
+            {enrolling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+            {enrolling ? ts.enrolling : ts.enrollSampleBtn}
+          </button>
+          {speakerEnrolled && (
+            <button
+              type="button"
+              onClick={handleClearVoice}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-500/20"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {ts.clearVoiceBtn}
+            </button>
+          )}
+          <span className="text-[10px] text-slate-400">
+            {sampleCount} {ts.samplesWord} • {speakerBackend}
+          </span>
+        </div>
+
+        {voiceMsg && <div className="text-[11px] text-emerald-200">{voiceMsg}</div>}
+
+        <div className="space-y-2 border-t border-emerald-500/15 pt-2.5">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={wakeEnabled} onChange={(e) => setWakeEnabled(e.target.checked)} />
+            <span>{ts.wakeWordToggle}</span>
+          </label>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="text-[11px] text-slate-400">
+              {ts.wakeWordModel}
+              <select
+                value={wakeModel}
+                onChange={(e) => setWakeModel(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B0E17] px-2.5 py-1.5 text-xs text-slate-100"
+              >
+                {wakeBuiltinList.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[11px] text-slate-400">
+              {ts.customWakePath}
+              <input
+                value={wakeCustomPath}
+                onChange={(e) => setWakeCustomPath(e.target.value)}
+                placeholder="C:\Models\hey_holi.onnx"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B0E17] px-2.5 py-1.5 text-xs text-slate-100"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+            <span>VAD: {vadBackend}</span>
+            <span>•</span>
+            <span>Wake: {wakeBackend}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Monitor DPI Readout */}
+      {monitorInfo && (
+        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0D111C] px-3 py-2 text-[11px] text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            <Monitor className="h-3.5 w-3.5 text-cyan-400" />
+            {ts.dpiLabel}
+          </span>
+          <span className="font-mono text-cyan-200">
+            {monitorInfo.width}×{monitorInfo.height} @ {monitorInfo.scale}% ({monitorInfo.dpi} DPI)
+          </span>
+        </div>
+      )}
+
       {/* Collapsible Advanced Options */}
       <details className="rounded-xl border border-slate-800 bg-[#0D111C] p-3 text-xs text-slate-300">
-        <summary className="cursor-pointer font-semibold text-slate-200">
-          Advanced (Local Ollama, OmniParser, E2B, nut.js Bridge)
-        </summary>
+        <summary className="cursor-pointer font-semibold text-slate-200">{ts.advancedTitle}</summary>
         <div className="mt-3 space-y-3">
           <label className="flex cursor-pointer items-center gap-2">
             <input type="checkbox" checked={localEnabled} onChange={(e) => setLocalEnabled(e.target.checked)} />
-            Enable Local Edge GUI-VLA (Ollama / LM Studio)
+            {ts.enableOllama}
           </label>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
@@ -656,10 +1008,11 @@ export function SettingsView({
           </div>
           <label className="flex cursor-pointer items-center gap-2">
             <input type="checkbox" checked={useNut} onChange={(e) => setUseNut(e.target.checked)} />
-            Route control through TypeScript nut.js Bridge (127.0.0.1:8788)
+            {ts.useNutBridge}
           </label>
         </div>
       </details>
     </div>
   );
 }
+

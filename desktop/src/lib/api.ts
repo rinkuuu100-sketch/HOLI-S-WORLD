@@ -28,13 +28,17 @@ export function liveWsUrl(params: {
   backend: string;
   screen: boolean;
   model?: string;
+  speakerVerify?: boolean;
+  wakeWord?: boolean;
 }): string {
   const qs = new URLSearchParams({
     voice: params.voice,
-    language: params.language,
+    language: params.language || "auto",
     backend: params.backend,
     screen: params.screen ? "1" : "0",
     model: params.model || "gemini-live-1",
+    speaker_verify: params.speakerVerify ? "1" : "0",
+    wake_word: params.wakeWord ? "1" : "0",
   }).toString();
   const base =
     typeof window !== "undefined" && window.location.protocol === "file:"
@@ -56,6 +60,26 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) }
     ),
 
+  monitorInfo: () =>
+    request<{ primary: { left: number; top: number; width: number; height: number }; dpi: number; scale_percent: number }>(
+      "/api/grounding/monitor"
+    ),
+
+  voiceStatus: () =>
+    request<{
+      vad: { backend: string; threshold: number };
+      speaker: { enrolled: boolean; sample_count: number; threshold: number; backend: string; enabled: boolean };
+      wake_word: { available: boolean; backend: string; model_name: string; custom_onnx_path: string; enabled: boolean; builtin_models: string[] };
+      live_captions_enabled: boolean;
+      hologram_overlay_enabled: boolean;
+    }>("/api/voice/status"),
+  voiceEnrollSample: (pcm16k_b64: string) =>
+    request<{ ok: boolean; sample_count?: number; enrolled?: boolean; backend?: string; error?: string }>(
+      "/api/voice/enroll/sample",
+      { method: "POST", body: JSON.stringify({ pcm16k_b64 }) }
+    ),
+  voiceEnrollClear: () => request<{ ok: boolean; enrolled: boolean }>("/api/voice/enroll", { method: "DELETE" }),
+
   liveConfig: () =>
     request<{
       gemini_live_ready: boolean;
@@ -64,6 +88,11 @@ export const api = {
       default_voice: string;
       default_language?: string;
       default_backend?: "local_windows" | "dry_run_sandbox";
+      live_captions_enabled?: boolean;
+      hologram_overlay_enabled?: boolean;
+      speaker_verification_enabled?: boolean;
+      speaker_enrolled?: boolean;
+      wake_word_enabled?: boolean;
       voices: string[];
       voice_options?: Array<{ name: string; style: string }>;
       languages: Array<{ code: string; label: string }>;
