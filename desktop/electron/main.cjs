@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, session } = require("electron");
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, session } = require("electron");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -235,6 +235,78 @@ app.whenReady().then(async () => {
     const nx = Math.max(wa.x, wa.x + wa.width - dims.w - 16);
     const ny = Math.max(wa.y, wa.y + wa.height - dims.h - 16);
     overlayWindow.setBounds({ x: nx, y: ny, width: dims.w, height: dims.h }, true);
+  });
+
+  // Persistent 3D VRM Avatar storage inside %APPDATA%\Holi (Windows x64)
+  const vrmDir = () => app.getPath("userData");
+  const vrmFilePath = () => path.join(vrmDir(), "holi-avatar.vrm");
+  const vrmMetaPath = () => path.join(vrmDir(), "holi-vrm-meta.json");
+
+  ipcMain.handle("holi:pick-vrm", async () => {
+    const owner = overlayWindow && !overlayWindow.isDestroyed() ? overlayWindow : mainWindow;
+    const res = await dialog.showOpenDialog(owner || undefined, {
+      title: "Select 3D VRM Avatar Model (.vrm)",
+      filters: [{ name: "VRM 3D Avatar", extensions: ["vrm"] }],
+      properties: ["openFile"],
+    });
+    if (res.canceled || !res.filePaths?.length) return { ok: false, canceled: true };
+    const srcPath = res.filePaths[0];
+    try {
+      const stat = fs.statSync(srcPath);
+      if (stat.size > 80 * 1024 * 1024) {
+        return { ok: false, error: "VRM file exceeds 80 MB limit." };
+      }
+      const buf = fs.readFileSync(srcPath);
+      const name = path.basename(srcPath);
+      fs.writeFileSync(vrmFilePath(), buf);
+      fs.writeFileSync(vrmMetaPath(), JSON.stringify({ name, savedAt: new Date().toISOString() }, null, 2));
+      return { ok: true, name, bytes: new Uint8Array(buf) };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
+  ipcMain.handle("holi:save-vrm", async (_ev, payload) => {
+    try {
+      const name = path.basename(String(payload?.name || "avatar.vrm"));
+      const raw = payload?.bytes;
+      const buf = raw instanceof Uint8Array ? Buffer.from(raw) : Buffer.from(raw || []);
+      if (!buf.length) return { ok: false, error: "Empty VRM file." };
+      if (buf.length > 80 * 1024 * 1024) return { ok: false, error: "VRM file exceeds 80 MB limit." };
+      fs.writeFileSync(vrmFilePath(), buf);
+      fs.writeFileSync(vrmMetaPath(), JSON.stringify({ name, savedAt: new Date().toISOString() }, null, 2));
+      return { ok: true, name };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
+  ipcMain.handle("holi:load-vrm", async () => {
+    try {
+      const fp = vrmFilePath();
+      if (!fs.existsSync(fp)) return { ok: false };
+      let name = "holi-avatar.vrm";
+      if (fs.existsSync(vrmMetaPath())) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(vrmMetaPath(), "utf8"));
+          if (meta?.name) name = String(meta.name);
+        } catch {}
+      }
+      const buf = fs.readFileSync(fp);
+      return { ok: true, name, bytes: new Uint8Array(buf) };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
+  ipcMain.handle("holi:clear-vrm", async () => {
+    try {
+      if (fs.existsSync(vrmFilePath())) fs.unlinkSync(vrmFilePath());
+      if (fs.existsSync(vrmMetaPath())) fs.unlinkSync(vrmMetaPath());
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
   });
 
   // Two-way controls clicked directly inside the floating holographic overlay

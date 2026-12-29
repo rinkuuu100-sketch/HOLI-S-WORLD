@@ -102,6 +102,25 @@
         pointer-events: none;
         z-index: 2;
       }
+      #avatar-canvas.hidden {
+        display: none;
+      }
+      #vrm-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: none;
+        pointer-events: none;
+        z-index: 2;
+      }
+      #vrm-canvas.active {
+        display: block;
+      }
+      .avatar-stage.vrm-drop-active {
+        filter: drop-shadow(0 0 18px rgba(6, 182, 212, 0.85));
+        transform: scale(1.04);
+      }
       #static-fallback {
         position: absolute;
         inset: 0;
@@ -349,6 +368,7 @@
         <div id="halo"></div>
         <img id="static-fallback" alt="Holi avatar" draggable="false" />
         <canvas id="avatar-canvas" width="448" height="448"></canvas>
+        <canvas id="vrm-canvas"></canvas>
       </button>
 
       <div id="caption-box" class="hidden"></div>
@@ -361,6 +381,17 @@
         </div>
 
         <div id="studio-panel" class="hidden">
+          <div>
+            <div class="panel-row-label">
+              <span>3D VRM Avatar</span>
+              <span id="vrm-readout">2D Rig</span>
+            </div>
+            <div class="chip-grid-3" style="grid-template-columns: 1.4fr 1fr;">
+              <button id="btn-load-vrm" class="chip-btn">Load .vrm…</button>
+              <button id="btn-clear-vrm" class="chip-btn active">Use 2D</button>
+            </div>
+          </div>
+
           <div>
             <div class="panel-row-label">
               <span>Avatar Size</span>
@@ -454,6 +485,7 @@
 
     <!-- Local bundled 640x640 RGBA avatar texture (zero CORS, instant offline startup on Windows) -->
     <script src="./assets/holi-avatar-data.js"></script>
+    <script src="./assets/holi-vrm-engine.js"></script>
 
     <script>
       (() => {
@@ -478,6 +510,20 @@
         const btnSettings = document.getElementById("btn-settings");
         const btnClose = document.getElementById("btn-close");
         const btnStateLive = document.getElementById("btn-state-live");
+        const vrmCanvas = document.getElementById("vrm-canvas");
+        const vrmReadout = document.getElementById("vrm-readout");
+        const btnLoadVrm = document.getElementById("btn-load-vrm");
+        const btnClearVrm = document.getElementById("btn-clear-vrm");
+        let vrmActive = false;
+        const vrmLiveState = {
+          speakingNow: false, vocalLevel: 0, speechIntensity: 0, emotionMood: "neutral",
+          mouthOpen: 0, mouthWidth: 0, mouthRound: 0, lipPress: 0, teethShow: 0,
+          jawDrop: 0, cheekShift: 0, smile: 0.24, blush: 0.12, squint: 0.2,
+          browL: 0, browR: 0, browTiltL: 0, browTiltR: 0,
+          blinkL: 0, blinkR: 0, gazeX: 0, gazeY: 0,
+          headX: 0, headY: 0, headTilt: 0, nodImpulse: 0, breath: 0, simTime: 0,
+          statusRgb: [0.97, 0.98, 0.99], statusEnergy: 0.34,
+        };
 
         if (AVATAR_SRC) staticImg.src = AVATAR_SRC;
 
@@ -804,6 +850,9 @@
           const names = { sm: "Small", md: "Medium", lg: "Large", full: "Full Desktop" };
           sizeReadout.textContent = names[avatarSizeMode] || "Medium";
           document.querySelectorAll("[data-size]").forEach((b) => b.classList.toggle("active", b.dataset.size === avatarSizeMode));
+          if (window.HoliVRMEngine?.setSizeMode) {
+            window.HoliVRMEngine.setSizeMode(avatarSizeMode);
+          }
           if (notifyMain && window.holiOverlay?.setSize) {
             window.holiOverlay.setSize(avatarSizeMode);
           }
@@ -2209,7 +2258,41 @@
             stB = smoothLerp(stB, stateMeta.rgb[2], 4.8, dt);
             stEnergy = smoothLerp(stEnergy, Math.min(1, stateMeta.energy + haloLevel * 0.32), 4.5, dt);
 
-            if (texReady) {
+            // Keep shared 3D VRM live state continuously synced at 60 fps
+            vrmLiveState.speakingNow = speakingNow;
+            vrmLiveState.vocalLevel = speechVocalLevel;
+            vrmLiveState.speechIntensity = speechIntensity;
+            vrmLiveState.emotionMood = speechEmotion.mood;
+            vrmLiveState.mouthOpen = mouthOpen;
+            vrmLiveState.mouthWidth = mouthWidth;
+            vrmLiveState.mouthRound = mouthRound;
+            vrmLiveState.lipPress = lipPress;
+            vrmLiveState.teethShow = teethShow;
+            vrmLiveState.jawDrop = jawDrop;
+            vrmLiveState.cheekShift = cheekShift;
+            vrmLiveState.smile = smile;
+            vrmLiveState.blush = blush;
+            vrmLiveState.squint = squint;
+            vrmLiveState.browL = browL;
+            vrmLiveState.browR = browR;
+            vrmLiveState.browTiltL = browTiltL;
+            vrmLiveState.browTiltR = browTiltR;
+            vrmLiveState.blinkL = lidL;
+            vrmLiveState.blinkR = lidR;
+            vrmLiveState.gazeX = gazeX;
+            vrmLiveState.gazeY = gazeY;
+            vrmLiveState.headX = headX;
+            vrmLiveState.headY = headY;
+            vrmLiveState.headTilt = headTilt;
+            vrmLiveState.nodImpulse = nodImpulse;
+            vrmLiveState.breath = breath;
+            vrmLiveState.simTime = simTime;
+            vrmLiveState.statusRgb[0] = stR;
+            vrmLiveState.statusRgb[1] = stG;
+            vrmLiveState.statusRgb[2] = stB;
+            vrmLiveState.statusEnergy = stEnergy;
+
+            if (texReady && !vrmActive) {
               gl.clearColor(0, 0, 0, 0);
               gl.clear(gl.COLOR_BUFFER_BIT);
               gl.uniform1f(u.uTime, simTime);
@@ -2256,15 +2339,118 @@
 
           canvas.addEventListener("webglcontextlost", (e) => {
             e.preventDefault();
-            staticImg.classList.remove("hidden");
+            if (!vrmActive) staticImg.classList.remove("hidden");
             startCanvas2DFallback();
           }, false);
 
           requestAnimationFrame(animate);
         }
 
+        // ------------------------------------------------------------------
+        // 8. Optional 3D VRM Mode (@pixiv/three-vrm + ARKit 52 + SpringBones)
+        //    Pick any .vrm file in Studio OR drag-and-drop onto the avatar!
+        //    Persists automatically inside %APPDATA%\Holi\holi-avatar.vrm
+        // ------------------------------------------------------------------
+        function setVrmVisualMode(enabled, labelText) {
+          vrmActive = Boolean(enabled);
+          const av2d = document.getElementById("avatar-canvas");
+          vrmCanvas.classList.toggle("active", vrmActive);
+          if (av2d) av2d.classList.toggle("hidden", vrmActive);
+          staticImg.classList.toggle("hidden", vrmActive || Boolean(AVATAR_SRC));
+          btnClearVrm.classList.toggle("active", !vrmActive);
+          btnLoadVrm.classList.toggle("active", vrmActive);
+          vrmReadout.textContent = labelText || (vrmActive ? "3D VRM" : "2D Rig");
+        }
+
+        function initVrmOverlayController() {
+          const eng = window.HoliVRMEngine;
+          if (!eng || !vrmCanvas) {
+            btnLoadVrm.disabled = true;
+            vrmReadout.textContent = "2D Rig";
+            return;
+          }
+          eng.init(
+            vrmCanvas,
+            () => vrmLiveState,
+            (info) => {
+              if (info.loaded) {
+                const shortName = info.name.length > 16 ? info.name.slice(0, 14) + "…" : info.name;
+                const badge = info.arkitCount > 0 ? `${shortName} (${info.arkitCount})` : shortName;
+                setVrmVisualMode(true, badge);
+                eng.setSizeMode(avatarSizeMode);
+              } else {
+                setVrmVisualMode(false, "2D Rig");
+                if (info.error) showErrorToast(`VRM load failed: ${info.error}`);
+              }
+            }
+          );
+
+          btnLoadVrm.addEventListener("click", async () => {
+            if (!window.holiOverlay?.pickVrm) {
+              showErrorToast("Native VRM picker unavailable in this preview.");
+              return;
+            }
+            const res = await window.holiOverlay.pickVrm();
+            if (res?.canceled) return;
+            if (!res?.ok || !res?.bytes) {
+              showErrorToast(res?.error || "Could not open .vrm file.");
+              return;
+            }
+            const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength);
+            await eng.loadArrayBuffer(buf, res.name || "avatar.vrm");
+          });
+
+          btnClearVrm.addEventListener("click", async () => {
+            eng.disposeModel();
+            setVrmVisualMode(false, "2D Rig");
+            if (window.holiOverlay?.clearVrm) await window.holiOverlay.clearVrm();
+          });
+
+          // Drag & drop any .vrm file directly onto the floating overlay!
+          const onDragOver = (e) => {
+            e.preventDefault();
+            avatarBtn.classList.add("vrm-drop-active");
+          };
+          const onDragLeave = (e) => {
+            if (!wrapEl.contains(e.relatedTarget)) avatarBtn.classList.remove("vrm-drop-active");
+          };
+          const onDrop = async (e) => {
+            e.preventDefault();
+            avatarBtn.classList.remove("vrm-drop-active");
+            const file = e.dataTransfer?.files?.[0];
+            if (!file) return;
+            if (!file.name.toLowerCase().endsWith(".vrm")) {
+              showErrorToast("Please drop a .vrm 3D avatar file.");
+              return;
+            }
+            try {
+              const buf = await file.arrayBuffer();
+              const ok = await eng.loadArrayBuffer(buf, file.name);
+              if (ok && window.holiOverlay?.saveVrm) {
+                await window.holiOverlay.saveVrm(file.name, new Uint8Array(buf));
+              }
+            } catch (err) {
+              showErrorToast(`VRM drop error: ${err?.message || err}`);
+            }
+          };
+          wrapEl.addEventListener("dragover", onDragOver);
+          wrapEl.addEventListener("dragleave", onDragLeave);
+          wrapEl.addEventListener("drop", onDrop);
+
+          // Automatically restore saved .vrm avatar on launch
+          if (window.holiOverlay?.loadVrm) {
+            window.holiOverlay.loadVrm().then((saved) => {
+              if (saved?.ok && saved?.bytes) {
+                const buf = saved.bytes.buffer.slice(saved.bytes.byteOffset, saved.bytes.byteOffset + saved.bytes.byteLength);
+                eng.loadArrayBuffer(buf, saved.name || "holi-avatar.vrm");
+              }
+            }).catch(() => {});
+          }
+        }
+
         startParticlesOverlay();
         if (AVATAR_SRC) startWebGLRig();
+        initVrmOverlayController();
       })();
     </script>
   </body>
