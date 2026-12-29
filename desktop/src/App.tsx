@@ -357,7 +357,7 @@ export default function App() {
           >
             <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
             <span className="text-sm opacity-65">होली</span>
-            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.4.0"}</span>
+            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.5.0"}</span>
           </button>
 
           <nav
@@ -667,7 +667,7 @@ export default function App() {
       <footer className="relative z-10 mx-auto max-w-[1440px] px-4 pb-5 pt-1 sm:px-6">
         <div className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3 text-xs opacity-90">
           <span>
-            Holi v{status?.version ?? "4.4.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
+            Holi v{status?.version ?? "4.5.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
           </span>
           <div className="flex flex-wrap items-center gap-5">
             {secondaryTabs.map((item) => (

@@ -45,10 +45,10 @@ function createOverlayWindow() {
   const { width, height } = primaryDisplay.workAreaSize;
 
   overlayWindow = new BrowserWindow({
-    width: 292,
-    height: 395,
-    x: Math.max(0, width - 312),
-    y: Math.max(0, height - 420),
+    width: 340,
+    height: 420,
+    x: Math.max(0, width - 356),
+    y: Math.max(0, height - 436),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -60,6 +60,7 @@ function createOverlayWindow() {
       preload: path.join(__dirname, "overlay-preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
     },
   });
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
@@ -209,6 +210,13 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.on("holi:move-overlay", (_ev, pos) => {
+    if (!overlayWindow || overlayWindow.isDestroyed() || !pos) return;
+    if (typeof pos.x === "number" && typeof pos.y === "number" && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+      overlayWindow.setPosition(Math.round(pos.x), Math.round(pos.y));
+    }
+  });
+
   ipcMain.on("holi:resize-overlay", (_ev, sizeMode) => {
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     const display = screen.getDisplayMatching(overlayWindow.getBounds()) || screen.getPrimaryDisplay();
@@ -220,10 +228,10 @@ app.whenReady().then(async () => {
     }
     const dims =
       sizeMode === "sm"
-        ? { w: 196, h: 265 }
+        ? { w: 236, h: 295 }
         : sizeMode === "lg"
-          ? { w: 420, h: 525 }
-          : { w: 292, h: 395 };
+          ? { w: 480, h: 560 }
+          : { w: 340, h: 420 };
     const nx = Math.max(wa.x, wa.x + wa.width - dims.w - 16);
     const ny = Math.max(wa.y, wa.y + wa.height - dims.h - 16);
     overlayWindow.setBounds({ x: nx, y: ny, width: dims.w, height: dims.h }, true);

@@ -15,7 +15,7 @@ _DPI_INITIALIZED = False
 
 
 def enable_windows_dpi_awareness() -> None:
-    """Ensure accurate physical pixel coordinates on Windows 10/11 per-monitor DPI scaling (100%-200%+)."""
+    """Ensure accurate physical pixel coordinates on Windows 10/11 (incl. Insider Preview) per-monitor DPI scaling."""
     global _DPI_INITIALIZED
     if sys.platform != "win32" or _DPI_INITIALIZED:
         return
@@ -24,7 +24,7 @@ def enable_windows_dpi_awareness() -> None:
 
         # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
         ok = ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        if ok:
+        if ok or ctypes.windll.kernel32.GetLastError() == 5:  # ERROR_ACCESS_DENIED = already set
             _DPI_INITIALIZED = True
             return
     except Exception:
@@ -32,16 +32,53 @@ def enable_windows_dpi_awareness() -> None:
     try:
         import ctypes
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+        hr = ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+        if hr in (0, -2147024891):  # S_OK or E_ACCESSDENIED (already set)
+            _DPI_INITIALIZED = True
+            return
+    except Exception:
+        pass
+    try:
+        import ctypes
+
+        ctypes.windll.user32.SetProcessDPIAware()
         _DPI_INITIALIZED = True
     except Exception:
+        pass
+
+
+def get_windows_diagnostics() -> dict[str, Any]:
+    """Return Windows build number, Insider/Experimental flag, and live DPI scale for UI tracking diagnostics."""
+    import platform
+
+    ver = platform.version()
+    build = 0
+    try:
+        parts = ver.split(".")
+        if len(parts) >= 3:
+            build = int(parts[2])
+    except Exception:
+        build = 0
+
+    dpi_scale = 1.0
+    if sys.platform == "win32":
+        enable_windows_dpi_awareness()
         try:
             import ctypes
 
-            ctypes.windll.user32.SetProcessDPIAware()
-            _DPI_INITIALIZED = True
+            dpi = int(ctypes.windll.user32.GetDpiForSystem())
+            if dpi > 0:
+                dpi_scale = round(dpi / 96.0, 2)
         except Exception:
             pass
+
+    return {
+        "platform": sys.platform,
+        "os_version": ver,
+        "build": build,
+        "is_insider_experimental": build >= 26200,
+        "dpi_scale": dpi_scale,
+    }
 
 
 def get_primary_monitor_rect() -> dict[str, int]:

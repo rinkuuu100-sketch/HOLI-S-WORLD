@@ -13,4 +13,5 @@ contextBridge.exposeInMainWorld("holiOverlay", {
   },
   sendAction: (action) => ipcRenderer.send("holi:overlay-action", action),
   setSize: (sizeMode) => ipcRenderer.send("holi:resize-overlay", sizeMode),
+  moveTo: (x, y) => ipcRenderer.send("holi:move-overlay", { x, y }),
 });

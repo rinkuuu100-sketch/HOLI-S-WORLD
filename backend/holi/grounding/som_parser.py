@@ -46,7 +46,9 @@ class OmniSetOfMarkParser:
         image: Image.Image | None = None,
         prefer_synthetic: bool = False,
         include_uia: bool = True,
-        max_elements: int = 36,
+        max_elements: int = 80,
+        window_title: str = "",
+        query: str = "",
     ) -> ParsedScreen:
         t0 = time.perf_counter()
         if image is None:
@@ -92,6 +94,8 @@ class OmniSetOfMarkParser:
                 screen_h=h,
                 max_elements=max_elements,
                 monitor_rect=mon_rect,
+                window_title=window_title,
+                query=query,
             )
             if used_synthetic or self.uia.available:
                 elements.extend(uia_els)

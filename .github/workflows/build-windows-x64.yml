@@ -61,36 +61,35 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.4.0
+      - name: Publish GitHub Release v4.5.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.4.0
-          name: "Holi (होली) v4.4.0 — 8-Color Floating Particles, Double-Click Controls, Resize, Barge-In & UI Accuracy"
+          tag_name: v4.5.0
+          name: "Holi (होली) v4.5.0 — Draggable Borderless Overlay, User-Only Particles, Expressive Cheeks & WhatsApp UI Fix"
           body: |
-            ## Holi (होली) v4.4.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.5.0 — Windows 10/11 (64-bit / x64)
 
-            ### New Features & Fixes in v4.4.0:
-            - **Strict Female First-Person Grammatical Gender:** Updated Holi's system prompt and all Hindi UI/offline-command strings to strictly enforce feminine self-referential grammar (e.g., `मैं कर रही हूँ`, `मैं सुन रही हूँ`, `चली गई हूँ`).
-            - **Improved UI Element Detection & Click Accuracy:**
-              - Fixed multi-monitor double-offsetting bug by normalizing Windows UIA rects into monitor-local coordinates with Per-Monitor V2 DPI awareness.
-              - Expanded UIA control coverage (`Edit`, `ComboBox`, `Button`, `SplitButton`, `MenuItem`, `TabItem`, `Hyperlink`, `CheckBox`, `RadioButton`, `Document`, `TreeItem`, etc.), filtered hidden/disabled/off-screen/giant containers, and scanned up to 450 descendants.
-              - Added fuzzy + role-alias matching (`search bar`, `button`, `menu`, `tab`) and automatic fresh-screen re-parse on stale cache misses.
-            - **Floating Particles + Exact 8-Color Indicator System (`rinkuuu100-sketch/avt` `b923113`):**
-              - 86 mirrored audio-reactive stardust motes (15 base resting pairs) scaling intensity, radius, and speed dynamically with live mic volume (`Input`) and Gemini speech playback (`Speaking`).
-              - Exact 8-color state mapping: **Blue** (Processing), **Green** (Success), **Red** (Error), **Yellow** (Warning), **Purple** (Analysis), **Orange** (Standby), **Cyan** (Input), **White** (Idle).
-              - Also includes all 5 borderless shader modes (`Particles`, `Light Tint`, `Internal Pulse`, `Temp Shift`, `Liquid Wave`, `Off`).
-            - **Double-Click Controls & Avatar Size Customization:**
-              - Bottom control bar (`Mic`, `CC`, `Studio`, `Expand`, `Settings`, `Hide`) is now **hidden by default** — **double-click the avatar** to show/hide it (single-click toggles voice cleanly without accidental triggers).
-              - Resize anytime via **Small**, **Medium**, **Large**, or **Full Desktop View**, plus an **8-State Test Strip** inside the Studio panel.
-            - **Instant Barge-In & Graceful Error Notifications:**
-              - Stops Holi's speech immediately when you start talking (client-side VAD barge-in + backend `interrupt` message).
-              - Displays clear auto-dismissing red error notifications on both the overlay and main UI when any action or connection fails.
+            ### New Features & Fixes in v4.5.0:
+            - **Manually Draggable Floating Overlay:** Grab either the avatar or transparent background area to move Holi freely anywhere across your Windows desktop (keeps single-click talk and double-click control bar toggle intact).
+            - **Borderless Full-Window Particles (Zero Square Clipping):** Moved `#particles-canvas` to a fixed full-window layer with generous window margins (`340×420` med, `236×295` sm, `480×560` lg), soft elliptical radial masking, avatar-centered spawning, and per-particle edge fade so glows never slice flat against a box border.
+            - **User-Voice-Only Particle Visualizer (Continuous Inside Overlay):**
+              - Added a self-contained Web Audio `AnalyserNode` (`getUserMedia`) directly inside `overlay.html` with `backgroundThrottling: false` so the visualizer runs continuously even when the main window is minimized or unfocused.
+              - Strictly gated particles to react **exclusively** to the user's microphone voice (`speedMul = 0`, `burstEnergy = 0`, zero twinkle flash whenever Holi is speaking!).
+              - Fixed playback `p.level` leaking into `micLevel` during speech.
+            - **Enhanced Realistic Facial Expressions, Dynamic Cheeks & Lip-Sync:** Strengthened zygomatic cheek lift (with organic left/right asymmetry), deeper buccinator cheek dimpling on `O`/`OO`/`W`, richer nasolabial contour warmth, snappier lip-sync springs (`openHalf`, `jawDrop`, `cheekShift`), and livelier brow/eye engagement.
+            - **WhatsApp Desktop/Web & Windows 11 Insider Preview (`10.0.29728` Experimental Channel) UI Tracking Fix:**
+              - Added thread-local **COM apartment initialization (`CoInitializeEx`)** for worker-thread UIA calls (fixes silent `COMError` / empty UIA trees on Windows 11 Experimental 29xxx builds).
+              - Added **crash-resilient BFS UIA traversal fallback** so a single broken WinUI3/XAML `AutomationPeer` never aborts element scanning, plus **child `Text` extraction** for `ListItem`/`DataItem`/`Button` rows with empty outer names.
+              - Stopped returning fake sandbox controls when real Windows UIA fails — now returns visual SoM regions plus live `diagnostics` (`os_version`, `build`, `dpi_scale`, `uia_strategy`, `uia_error`).
+              - Hardened `SetForegroundWindow` with `IsIconic` restore, `AttachThreadInput`, `BringWindowToTop`, and `VK_MENU` fallback for stricter Windows 11 Insider foreground focus locks.
+              - Added `_is_holi_window()` & `window_title` targeting, expanded control coverage (`ListItem`, `DataItem`, `TreeItem`, `Text`, `Group`, `Custom`, `Image`), raised scan depth to **2000 nodes** / `max_elements=80`, and added `find_best_element()` + `Ctrl+F` hint.
+              - Gracefully handled `ERROR_ACCESS_DENIED` when DPI awareness is already set by Electron/manifest.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.4.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.4.0-x64.exe** — Portable Standalone
+            - **Holi-4.5.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.5.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.4.0-x64.exe
-            desktop/release/Holi-Portable-4.4.0-x64.exe
+            desktop/release/Holi-4.5.0-x64.exe
+            desktop/release/Holi-Portable-4.5.0-x64.exe
           draft: false
           prerelease: false

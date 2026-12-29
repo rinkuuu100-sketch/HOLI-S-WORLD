@@ -29,6 +29,7 @@ from holi.grounding.capture import (
     capture_screen_with_rect,
     enable_windows_dpi_awareness,
     get_primary_monitor_rect,
+    get_windows_diagnostics,
     norm_to_physical_pixel,
 )
 
@@ -253,6 +254,11 @@ _ROLE_ALIASES: dict[str, tuple[str, ...]] = {
     "link": ("hyperlink",),
     "checkbox": ("checkbox",),
     "dropdown": ("combobox",),
+    "chat": ("listitem", "dataitem", "treeitem", "group", "text", "custom"),
+    "contact": ("listitem", "dataitem", "treeitem", "group", "text", "custom"),
+    "conversation": ("listitem", "dataitem", "treeitem", "group", "text", "custom"),
+    "row": ("listitem", "dataitem", "treeitem"),
+    "item": ("listitem", "dataitem", "treeitem", "menuitem"),
 }
 
 
@@ -282,7 +288,11 @@ def _score_element_match(el: Any, query: str) -> float:
                 role_boost += 0.28
             break
 
-    q_tokens = [t for t in re.split(r"[\s_\-]+", q) if len(t) >= 2 and t not in {"the", "bar", "box", "button", "btn", "click", "on", "open"}]
+    q_tokens = [
+        t
+        for t in re.split(r"[\s_\-]+", q)
+        if len(t) >= 2 and t not in {"the", "bar", "box", "button", "btn", "click", "on", "open", "chat", "contact", "conversation", "row", "item", "चैट"}
+    ]
     if q_tokens:
         hits = sum(1 for t in q_tokens if t in haystack)
         token_score = (hits / len(q_tokens)) * 0.72
@@ -516,23 +526,25 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "name": "inspect_screen_elements",
-        "description": "Inspect the active Windows screen using UI Automation + Set-of-Mark grounding. Returns numbered interactive elements (id, label, role, bbox center). ALWAYS prefer calling this before clicking a button, chat, tab, or menu.",
+        "description": "Inspect a Windows app window using deep UI Automation (supports WhatsApp Desktop/Web, Chrome, Edge, WebView2) + Set-of-Mark grounding. Skips Holi's own overlay automatically.",
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Optional text filter to match a button/chat/element label"},
+                "query": {"type": "string", "description": "Optional text filter to match a button/chat/contact/element label"},
+                "window_title": {"type": "string", "description": "Optional partial window title to target (e.g., 'WhatsApp', 'Edge', 'Chrome')"},
             },
         },
     },
     {
         "type": "function",
         "name": "click_element",
-        "description": "Click an exact UI element by element_id (from inspect_screen_elements) OR by label text (uses Windows UIA + Set-of-Mark bounding-box center for high precision across DPI scaling).",
+        "description": "Click an exact UI element by element_id (from inspect_screen_elements) OR by label text using deep Windows UIA (supports WhatsApp chat rows, buttons, search bars, menus) across DPI scaling.",
         "parameters": {
             "type": "object",
             "properties": {
                 "element_id": {"type": "integer", "description": "Element ID from inspect_screen_elements"},
-                "label": {"type": "string", "description": "Visible label/name of button, chat, link, or input"},
+                "label": {"type": "string", "description": "Visible label/name of button, chat contact, link, or input"},
+                "window_title": {"type": "string", "description": "Optional partial window title to focus & search (e.g., 'WhatsApp')"},
                 "button": {"type": "string", "enum": ["left", "right"]},
                 "double": {"type": "boolean"},
             },
@@ -712,9 +724,19 @@ class LivePCActionExecutor:
 
             if name == "inspect_screen_elements":
                 q = str(args.get("query", "")).strip().lower()
+                wt = str(args.get("window_title", "")).strip()
                 if self.parser is None:
                     return {"ok": False, "tool": name, "error": "Grounding parser not attached"}
-                parsed = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
+                if wt and _IS_WIN and not is_sandbox:
+                    _focus_window_win32(wt)
+                    time.sleep(0.12)
+                parsed = await self.parser.parse(
+                    prefer_synthetic=(is_sandbox or not _IS_WIN),
+                    include_uia=True,
+                    max_elements=80,
+                    window_title=wt,
+                    query=q,
+                )
                 _set_last_captured_rect(getattr(self.parser, "last_monitor_rect", None))
                 self._last_elements = list(parsed.elements)
                 if q:
@@ -741,26 +763,46 @@ class LivePCActionExecutor:
                     }
                     for el in matched[:25]
                 ]
-                short_txt = "; ".join(f"[{it['id']}] {it['label']} ({it['role']})" for it in summary[:12])
+                uia_obj = getattr(self.parser, "uia", None)
+                diag = {
+                    **get_windows_diagnostics(),
+                    "uia_strategy": getattr(uia_obj, "last_strategy", ""),
+                    "uia_target_window": getattr(uia_obj, "last_target_title", ""),
+                    "uia_scanned": getattr(uia_obj, "last_scanned", 0),
+                    "uia_error": getattr(uia_obj, "last_error", ""),
+                }
+                short_txt = "; ".join(f"[{it['id']}] {it['label']} ({it['role']})" for it in summary[:16])
                 return {
                     "ok": True,
                     "tool": name,
                     "count": len(summary),
                     "elements": summary,
                     "monitor_rect": dict(LAST_CAPTURED_RECT),
-                    "message": short_txt or "No matching UI elements found",
+                    "diagnostics": diag,
+                    "message": short_txt or f"No matching UI elements found (strategy={diag['uia_strategy']}, error={diag['uia_error'] or 'none'})",
                 }
 
             if name == "click_element":
                 eid = args.get("element_id")
                 label_q = str(args.get("label", "")).strip().lower()
+                wt = str(args.get("window_title", "")).strip()
                 button = str(args.get("button", "left")).lower()
                 double = bool(args.get("double", False))
+
+                if wt and _IS_WIN and not is_sandbox:
+                    _focus_window_win32(wt)
+                    time.sleep(0.12)
 
                 async def _refresh_elements() -> None:
                     if self.parser is None:
                         return
-                    parsed_now = await self.parser.parse(prefer_synthetic=(is_sandbox or not _IS_WIN), include_uia=True)
+                    parsed_now = await self.parser.parse(
+                        prefer_synthetic=(is_sandbox or not _IS_WIN),
+                        include_uia=True,
+                        max_elements=80,
+                        window_title=wt,
+                        query=label_q,
+                    )
                     _set_last_captured_rect(getattr(self.parser, "last_monitor_rect", None))
                     self._last_elements = list(parsed_now.elements)
 
@@ -780,22 +822,50 @@ class LivePCActionExecutor:
                             return scored_cands[0][1]
                     return None
 
-                if not self._last_elements:
+                if not self._last_elements or wt:
                     await _refresh_elements()
 
                 target = _pick_target()
-                # If stale cache missed (e.g., new menu/tab opened), re-parse fresh screen once before failing
+                # If stale cache missed (e.g., new menu/chat opened or scrolled), re-parse fresh targeted tree
                 if target is None and self.parser is not None:
                     await _refresh_elements()
                     target = _pick_target()
 
+                # Deep live UIA lookup fallback (crucial for WhatsApp Web/Desktop virtualized chat lists!)
+                if target is None and label_q and self.parser is not None and hasattr(self.parser, "uia"):
+                    try:
+                        deep_hit = self.parser.uia.find_best_element(
+                            query=label_q,
+                            monitor_rect=dict(LAST_CAPTURED_RECT),
+                            window_title=wt,
+                        )
+                        if deep_hit is not None:
+                            target = deep_hit
+                    except Exception:
+                        pass
+
                 if target is None:
+                    uia_obj = getattr(self.parser, "uia", None) if self.parser is not None else None
+                    diag = {
+                        **get_windows_diagnostics(),
+                        "uia_strategy": getattr(uia_obj, "last_strategy", ""),
+                        "uia_target_window": getattr(uia_obj, "last_target_title", ""),
+                        "uia_scanned": getattr(uia_obj, "last_scanned", 0),
+                        "uia_error": getattr(uia_obj, "last_error", ""),
+                    }
                     hints = ", ".join(f"[{el.id}] {el.label}" for el in self._last_elements[:6])
                     hint_msg = f" Visible elements: {hints}" if hints else ""
+                    tip = (
+                        " Tip: if this chat is scrolled off-screen in WhatsApp, focus WhatsApp, press Ctrl+F, type the contact name, and press Enter."
+                        if ("whatsapp" in wt.lower() or "chat" in label_q)
+                        else ""
+                    )
+                    err_detail = f" [UIA {diag['uia_strategy']}: {diag['uia_error']}]" if diag.get("uia_error") else ""
                     return {
                         "ok": False,
                         "tool": name,
-                        "error": f"UI element not found (id={eid}, label='{label_q}').{hint_msg}",
+                        "diagnostics": diag,
+                        "error": f"UI element not found (id={eid}, label='{label_q}', window='{wt}').{err_detail}{hint_msg}{tip}",
                     }
 
                 rect = dict(LAST_CAPTURED_RECT) if LAST_CAPTURED_RECT.get("width", 0) > 10 else get_primary_monitor_rect()
@@ -1090,12 +1160,44 @@ def _focus_window_win32(title_query: str) -> str:
     import ctypes
 
     user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
     for win in _list_windows_win32():
-        if q in win["title"].lower():
-            hwnd = win["hwnd"]
+        title = win["title"]
+        if q not in title.lower():
+            continue
+        # Avoid accidentally focusing Holi's own floating overlay when targeting another app
+        if q != "holi" and any(m in title.lower() for m in ("holi avatar overlay", "holi (होली)")):
+            continue
+        hwnd = win["hwnd"]
+        # Only restore if minimized so maximized apps stay maximized
+        if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+
+        fg_hwnd = user32.GetForegroundWindow()
+        cur_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        attached = False
+        try:
+            if fg_tid and fg_tid != cur_tid:
+                attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
-            return f'Focused window "{win["title"]}"'
+        finally:
+            if attached:
+                user32.AttachThreadInput(cur_tid, fg_tid, False)
+
+        # Fallback Alt-tap unlock if Windows 11 Insider foreground lock blocked SetForegroundWindow
+        if user32.GetForegroundWindow() != hwnd:
+            try:
+                user32.keybd_event(0x12, 0, 0, 0)      # VK_MENU down
+                user32.SetForegroundWindow(hwnd)
+                user32.keybd_event(0x12, 0, 0x0002, 0)  # VK_MENU up
+            except Exception:
+                pass
+
+        return f'Focused window "{title}"'
     return f'No visible window matching "{title_query}"'
 
 
