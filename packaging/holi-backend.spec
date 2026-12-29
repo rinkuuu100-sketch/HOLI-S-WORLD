@@ -36,8 +36,8 @@ hiddenimports = [
     'websockets',
 ]
 
-# Collect google-genai and websockets assets cleanly (proven pattern from One v0.3.1)
-for pkg in ('google.genai', 'websockets'):
+# Collect google-genai 3.12+, TLS certs, HTTP/2 & websockets cleanly for Windows x64
+for pkg in ('google.genai', 'websockets', 'certifi', 'truststore', 'httpx2', 'httpcore2'):
     try:
         pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
         datas.extend(pkg_datas)

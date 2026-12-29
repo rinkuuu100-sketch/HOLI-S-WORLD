@@ -104,6 +104,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [mode, setMode] = useState<"idle" | "gemini_live" | "quick_voice">("idle");
   const [orbState, setOrbState] = useState<"idle" | "listening" | "speaking" | "acting" | "connecting">("idle");
+  const [connectStep, setConnectStep] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const [textInput, setTextInput] = useState("");
   const [lines, setLines] = useState<ChatLine[]>([]);
@@ -118,13 +119,16 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
   const nextPlayTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const recognitionRef = useRef<any>(null);
+  const connectTimerRef = useRef<number | null>(null);
   const mutedRef = useRef(false);
   const modeRef = useRef<"idle" | "gemini_live" | "quick_voice">("idle");
+  const orbStateRef = useRef<"idle" | "listening" | "speaking" | "acting" | "connecting">("idle");
   const liveReadyRef = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   mutedRef.current = muted;
   modeRef.current = mode;
+  orbStateRef.current = orbState;
   liveReadyRef.current = liveReady;
 
   // Broadcast live hologram overlay state + audio level to transparent floating window
@@ -282,17 +286,48 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
     }
   };
 
+  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const id = window.setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      promise.then(
+        (v) => {
+          window.clearTimeout(id);
+          resolve(v);
+        },
+        (e) => {
+          window.clearTimeout(id);
+          reject(e);
+        }
+      );
+    });
+
+  const clearConnectTimer = () => {
+    if (connectTimerRef.current !== null) {
+      window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+  };
+
   const stopAll = () => {
+    clearConnectTimer();
     flushPlayback();
     try {
       window.speechSynthesis?.cancel();
     } catch {}
     if (wsRef.current) {
-      try {
-        wsRef.current.send(JSON.stringify({ type: "stop" }));
-      } catch {}
-      wsRef.current.close();
+      const oldWs = wsRef.current;
       wsRef.current = null;
+      oldWs.onclose = null;
+      oldWs.onerror = null;
+      oldWs.onmessage = null;
+      try {
+        if (oldWs.readyState === WebSocket.OPEN) {
+          oldWs.send(JSON.stringify({ type: "stop" }));
+        }
+      } catch {}
+      try {
+        oldWs.close();
+      } catch {}
     }
     if (workletRef.current) {
       try {
@@ -324,27 +359,41 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
     }
     setMode("idle");
     setOrbState("idle");
+    setConnectStep("");
     setAudioLevel(0);
     setSpeakerBadge("");
   };
 
   const startGeminiLive = async () => {
+    if (orbStateRef.current === "connecting" || modeRef.current !== "idle") {
+      stopAll();
+      return;
+    }
     setErrorMsg("");
     setTtfaMs(null);
     setOrbState("connecting");
+    setConnectStep(lang === "hi" ? "माइक शुरू हो रहा है..." : "Requesting mic...");
     ensurePlaybackCtx(); // Pre-warm audio output immediately inside click gesture
 
+    let gotReady = false;
+    let sawServerError = false;
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
+      const stream = await withTimeout(
+        navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        }),
+        10000,
+        "Microphone permission"
+      );
       micStreamRef.current = stream;
 
+      setConnectStep(lang === "hi" ? "Holi बैकएंड से कनेक्ट..." : "Connecting to Holi...");
       const ws = new WebSocket(
         liveWsUrl({
           voice,
@@ -358,10 +407,30 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
       );
       wsRef.current = ws;
 
+      // Guarantee UI can NEVER hang on "Connecting..." forever
+      clearConnectTimer();
+      connectTimerRef.current = window.setTimeout(() => {
+        if (!gotReady) {
+          setErrorMsg(
+            lang === "hi"
+              ? "कनेक्ट होने में बहुत समय लग रहा है (Timeout)। Settings → Test API & Load Models और इंटरनेट कनेक्शन जाँचें।"
+              : "Connection timed out after 22s. Check Settings → Test API & Load Models and your internet connection."
+          );
+          stopAll();
+        }
+      }, 22000);
+
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
-          if (msg.type === "ready") {
+          if (msg.type === "status" && msg.status === "creating_session") {
+            setConnectStep(lang === "hi" ? "Gemini सेशन बन रहा है..." : "Creating Gemini session...");
+          } else if (msg.type === "session_starting") {
+            setConnectStep(lang === "hi" ? "लाइव ऑडियो स्ट्रीम खुल रही है..." : "Opening live audio stream...");
+          } else if (msg.type === "ready") {
+            gotReady = true;
+            clearConnectTimer();
+            setConnectStep("");
             setMode("gemini_live");
             setOrbState("listening");
             if (wakeWordEnabled) setSpeakerBadge(t.wakeWaiting);
@@ -386,6 +455,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
             );
           } else if (msg.type === "status" && msg.status === "reconnecting") {
             setOrbState("connecting");
+            setConnectStep("Reconnecting...");
           } else if (msg.type === "tool_start") {
             setOrbState("acting");
           } else if (msg.type === "tool_result") {
@@ -395,35 +465,51 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
             });
             setOrbState("listening");
           } else if (msg.type === "error") {
+            sawServerError = true;
+            clearConnectTimer();
             setErrorMsg(msg.message || "Live voice error");
-            if (["missing_api_key", "create_failed", "ws_connect_failed", "reconnect_exhausted"].includes(msg.code)) {
-              stopAll();
-            }
+            stopAll();
           }
         } catch {}
       };
 
-      ws.onerror = () => {
-        setErrorMsg("Connection failed. Open Settings → Test API & Load Models.");
+      ws.onerror = async () => {
+        if (sawServerError) return;
+        clearConnectTimer();
+        try {
+          await api.status();
+          setErrorMsg("Live WebSocket error. Open Settings → Test API & Load Models.");
+        } catch {
+          setErrorMsg("Local Holi backend (127.0.0.1:8765) is not responding. Restart Holi.");
+        }
         stopAll();
       };
 
-      ws.onclose = () => {
-        if (modeRef.current === "gemini_live") {
-          setMode("idle");
-          setOrbState("idle");
-          setAudioLevel(0);
+      ws.onclose = (ev) => {
+        clearConnectTimer();
+        if (!gotReady && !sawServerError && orbStateRef.current === "connecting") {
+          setErrorMsg(
+            `Live connection closed before ready (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ""}). Check Settings → Test API & Load Models.`
+          );
+          stopAll();
+          return;
+        }
+        if (modeRef.current === "gemini_live" || orbStateRef.current === "connecting") {
+          stopAll();
         }
       };
 
-      // Low-latency AudioWorklet (~32ms PCM chunks), with ScriptProcessor(1024) fallback
+      // Low-latency AudioWorklet (~32ms PCM chunks), with strict timeout so file:// Electron can never hang
       const audioCtx = new AudioContext({ latencyHint: "interactive" });
-      if (audioCtx.state === "suspended") await audioCtx.resume();
+      if (audioCtx.state === "suspended") {
+        await withTimeout(audioCtx.resume(), 1500, "AudioContext resume").catch(() => {});
+      }
       micCtxRef.current = audioCtx;
       const source = audioCtx.createMediaStreamSource(stream);
 
       try {
-        await audioCtx.audioWorklet.addModule("./pcm-worklet.js");
+        await withTimeout(audioCtx.audioWorklet.addModule("./pcm-worklet.js"), 1500, "AudioWorklet load");
+        if (wsRef.current !== ws) return; // cancelled while loading
         const worklet = new AudioWorkletNode(audioCtx, "holi-pcm-capture");
         workletRef.current = worklet;
         worklet.port.onmessage = (ev) => {
@@ -435,6 +521,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
         source.connect(worklet);
         worklet.connect(audioCtx.destination);
       } catch {
+        if (wsRef.current !== ws) return;
         const processor = audioCtx.createScriptProcessor(1024, 1, 1);
         procRef.current = processor;
         processor.onaudioprocess = (e) => {
@@ -447,7 +534,8 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
         processor.connect(audioCtx.destination);
       }
     } catch (err: any) {
-      setErrorMsg(`Mic error: ${err?.message || err}`);
+      clearConnectTimer();
+      setErrorMsg(`Mic/Connect error: ${err?.message || err}`);
       stopAll();
     }
   };
@@ -501,7 +589,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
   };
 
   const handleToggleTalk = () => {
-    if (mode !== "idle") stopAll();
+    if (mode !== "idle" || orbState === "connecting") stopAll();
     else if (liveReady) startGeminiLive();
     else startQuickVoice();
   };
@@ -609,7 +697,9 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
 
         <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2 text-[10px] text-slate-400">
           <span>
-            {mode === "idle"
+            {orbState === "connecting" && connectStep
+              ? connectStep
+              : mode === "idle"
               ? t.hotkeyHint
               : `${liveReady ? voice : "Quick Voice"} • ${backend === "local_windows" ? "Live PC" : "Sandbox"}`}
           </span>
@@ -692,7 +782,15 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
 
       {/* Minimal Bottom Controls: Talk/End, Mute, Screen, CC Captions Toggle, Keyboard */}
       <div className="flex items-center justify-center gap-1.5 pb-1">
-        {mode === "idle" ? (
+        {mode === "idle" && orbState === "connecting" ? (
+          <button
+            onClick={stopAll}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-amber-600/90 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-500"
+          >
+            <PhoneOff className="h-4 w-4" />
+            {lang === "hi" ? "रद्द करें (Cancel)" : "Cancel Connecting"}
+          </button>
+        ) : mode === "idle" ? (
           <button
             onClick={handleToggleTalk}
             className="holi-gradient-bg inline-flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-pink-500/20"

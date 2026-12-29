@@ -665,18 +665,30 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError:
             backend = ExecutionBackend.LOCAL_WINDOWS
         key = _resolve_gemini_key()
-        await ctx.live_bridge.handle_client_ws(
-            client_ws=websocket,
-            api_key=key,
-            voice=voice,
-            language=language,
-            backend=backend,
-            share_screen=share_screen,
-            model=model,
-            thinking_level=thinking_level,
-            speaker_verify_enabled=speaker_verify_enabled,
-            wake_word_enabled=wake_word_enabled,
-        )
+        try:
+            await ctx.live_bridge.handle_client_ws(
+                client_ws=websocket,
+                api_key=key,
+                voice=voice,
+                language=language,
+                backend=backend,
+                share_screen=share_screen,
+                model=model,
+                thinking_level=thinking_level,
+                speaker_verify_enabled=speaker_verify_enabled,
+                wake_word_enabled=wake_word_enabled,
+            )
+        except Exception as exc:
+            try:
+                await websocket.send_json(
+                    {"type": "error", "code": "backend_error", "message": f"Backend error: {str(exc)[:220]}"}
+                )
+            except Exception:
+                pass
+            try:
+                await websocket.close(code=1011)
+            except Exception:
+                pass
 
 
     # WebSocket Event Stream

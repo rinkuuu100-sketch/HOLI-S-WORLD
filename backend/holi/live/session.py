@@ -202,10 +202,20 @@ class LiveVoiceBridge:
         speaker_verify_enabled: bool = False,
         wake_word_enabled: bool = False,
     ) -> None:
-        from google import genai  # type: ignore
+        stop_event = asyncio.Event()
+        ws_send_lock = asyncio.Lock()
+
+        async def safe_send_json(payload_obj: dict[str, Any]) -> None:
+            if stop_event.is_set():
+                return
+            try:
+                async with ws_send_lock:
+                    await client_ws.send_json(payload_obj)
+            except Exception:
+                pass
 
         if not api_key.strip():
-            await client_ws.send_json(
+            await safe_send_json(
                 {
                     "type": "error",
                     "code": "missing_api_key",
@@ -219,6 +229,21 @@ class LiveVoiceBridge:
         is_duplex = chosen_model == "gemini-live-duplex-1"
 
         try:
+            from google import genai  # type: ignore
+        except Exception as exc:
+            await safe_send_json(
+                {
+                    "type": "error",
+                    "code": "sdk_missing",
+                    "message": f"google-genai SDK failed to load: {exc}",
+                }
+            )
+            await client_ws.close(code=1011)
+            return
+
+        await safe_send_json({"type": "status", "status": "creating_session", "message": "Creating Gemini Live session..."})
+
+        try:
             payload = build_live_interaction_payload(
                 voice=voice,
                 language=language,
@@ -226,32 +251,56 @@ class LiveVoiceBridge:
                 model=chosen_model,
             )
             client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
-            interaction = await asyncio.to_thread(
-                client.interactions.create,
-                model=payload["model"],
-                store=False,
-                system_instruction=payload["system_instruction"],
-                tools=payload["tools"],
-                generation_config=payload["generation_config"],
-                api_version="v1beta",
-            )
+            try:
+                interaction = await asyncio.to_thread(
+                    client.interactions.create,
+                    model=payload["model"],
+                    store=False,
+                    system_instruction=payload["system_instruction"],
+                    tools=payload["tools"],
+                    generation_config=payload["generation_config"],
+                    api_version="v1beta",
+                    timeout=18.0,
+                )
+            except Exception as first_exc:
+                err_low = str(first_exc).lower()
+                if "thinking" in err_low or "speech_config" in err_low or "invalid_argument" in err_low:
+                    # Retry once with conservative defaults ("low" thinking + clean voice config)
+                    fb_payload = build_live_interaction_payload(
+                        voice=voice,
+                        language=language,
+                        thinking_level="low",
+                        model=chosen_model,
+                    )
+                    interaction = await asyncio.to_thread(
+                        client.interactions.create,
+                        model=fb_payload["model"],
+                        store=False,
+                        system_instruction=fb_payload["system_instruction"],
+                        tools=fb_payload["tools"],
+                        generation_config=fb_payload["generation_config"],
+                        api_version="v1beta",
+                        timeout=18.0,
+                    )
+                else:
+                    raise
             interaction_id = getattr(interaction, "id", None) or str(interaction)
         except Exception as exc:
-            await client_ws.send_json({"type": "error", "code": "create_failed", "message": _friendly_live_error(exc)})
+            await safe_send_json({"type": "error", "code": "create_failed", "message": _friendly_live_error(exc)})
             await client_ws.close(code=1011)
             return
 
-        await client_ws.send_json(
+        await safe_send_json(
             {
                 "type": "session_starting",
                 "interaction_id": interaction_id,
                 "model": chosen_model,
                 "voice": voice,
                 "language": language or "auto",
+                "message": "Opening live audio stream...",
             }
         )
 
-        stop_event = asyncio.Event()
         screen_enabled = {"on": share_screen}
         current_backend = {"value": backend}
         transcript_sources: dict[str, str] = {}
@@ -292,7 +341,7 @@ class LiveVoiceBridge:
                                 hit, score, ww_name = self.wake_word.process_pcm16(pcm_i16)
                                 if hit:
                                     gate_state["awake_until"] = now + 18.0
-                                    await client_ws.send_json({"type": "wake_detected", "word": ww_name, "score": score})
+                                    await safe_send_json({"type": "wake_detected", "word": ww_name, "score": score})
                                 else:
                                     forward = False
 
@@ -308,7 +357,7 @@ class LiveVoiceBridge:
                                     gate_state["speaker_buf"] = buf
                                     if buf.size >= 4800:  # >= 300ms speech
                                         ok, sim = self.speaker_verifier.verify(buf)
-                                        await client_ws.send_json(
+                                        await safe_send_json(
                                             {"type": "speaker_verify", "verified": ok, "score": sim, "threshold": self.speaker_verifier.threshold}
                                         )
                                         if ok:
@@ -334,6 +383,11 @@ class LiveVoiceBridge:
                         txt = str(msg.get("text", "")).strip()
                         if txt:
                             gate_state["last_turn_sent_ts"] = time.monotonic()
+                            if text_queue.full():
+                                try:
+                                    text_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    pass
                             text_queue.put_nowait(txt)
                     elif mtype == "toggle_screen":
                         screen_enabled["on"] = bool(msg.get("enabled", False))
@@ -356,7 +410,7 @@ class LiveVoiceBridge:
             while not stop_event.is_set():
                 should_reconnect = await self._run_attachment(
                     client=client,
-                    client_ws=client_ws,
+                    send_json=safe_send_json,
                     interaction_id=interaction_id,
                     is_duplex=is_duplex,
                     stop_event=stop_event,
@@ -371,20 +425,17 @@ class LiveVoiceBridge:
                     break
                 reconnect_attempts += 1
                 if reconnect_attempts > 4:
-                    await client_ws.send_json(
+                    await safe_send_json(
                         {"type": "error", "code": "reconnect_exhausted", "message": "Live session disconnected after retries."}
                     )
                     break
-                await client_ws.send_json({"type": "status", "status": "reconnecting"})
+                await safe_send_json({"type": "status", "status": "reconnecting"})
                 await asyncio.sleep(0.4)
         except Exception as exc:
             if not stop_event.is_set():
-                try:
-                    await client_ws.send_json(
-                        {"type": "error", "code": "ws_connect_failed", "message": _friendly_live_error(exc)}
-                    )
-                except Exception:
-                    pass
+                await safe_send_json(
+                    {"type": "error", "code": "ws_connect_failed", "message": _friendly_live_error(exc)}
+                )
         finally:
             stop_event.set()
             reader_task.cancel()
@@ -397,7 +448,7 @@ class LiveVoiceBridge:
         self,
         *,
         client: Any,
-        client_ws: WebSocket,
+        send_json: Any,
         interaction_id: str,
         is_duplex: bool,
         stop_event: asyncio.Event,
@@ -412,8 +463,8 @@ class LiveVoiceBridge:
         send_error: Exception | None = None
         first_audio_sent = False
 
-        async with client.aio.interactions.connect(interaction_id, api_version="v1beta") as session:
-            await client_ws.send_json({"type": "ready", "interaction_id": interaction_id})
+        async with client.aio.interactions.connect(interaction_id, api_version="v1beta", timeout=20.0) as session:
+            await send_json({"type": "ready", "interaction_id": interaction_id})
 
             # Dedicated ultra-fast audio sender (zero wait_for head-of-line delay!)
             async def _audio_sender() -> None:
@@ -500,18 +551,18 @@ class LiveVoiceBridge:
                                 sent_ts = gate_state.get("last_turn_sent_ts", 0.0)
                                 if sent_ts > 0:
                                     ttfa_ms = round((time.monotonic() - sent_ts) * 1000)
-                                    await client_ws.send_json({"type": "ttfa", "ms": ttfa_ms})
+                                    await send_json({"type": "ttfa", "ms": ttfa_ms})
                             out_b64 = data if isinstance(data, str) else base64.b64encode(pcm_bytes).decode("ascii")
-                            await client_ws.send_json({"type": "audio", "data": out_b64})
+                            await send_json({"type": "audio", "data": out_b64})
 
                     elif etype == "output.audio.stop":
                         first_audio_sent = False
-                        await client_ws.send_json({"type": "audio_stop"})
+                        await send_json({"type": "audio_stop"})
 
                     elif etype == "output.interrupted":
                         if not is_duplex:
                             first_audio_sent = False
-                            await client_ws.send_json({"type": "interrupted"})
+                            await send_json({"type": "interrupted"})
 
                     elif etype == "output.transcript.start":
                         tid = str(getattr(event, "transcript_id", None) or (event.get("transcript_id") if isinstance(event, dict) else "") or "")
@@ -524,14 +575,14 @@ class LiveVoiceBridge:
                         txt = str(getattr(event, "text", None) or (event.get("text") if isinstance(event, dict) else "") or "")
                         src = transcript_sources.get(tid, "model")
                         if txt:
-                            await client_ws.send_json(
+                            await send_json(
                                 {"type": "transcript", "source": src, "transcript_id": tid, "text": txt, "done": False}
                             )
 
                     elif etype == "output.transcript.stop":
                         tid = str(getattr(event, "transcript_id", None) or (event.get("transcript_id") if isinstance(event, dict) else "") or "")
                         src = transcript_sources.get(tid, "model")
-                        await client_ws.send_json(
+                        await send_json(
                             {"type": "transcript", "source": src, "transcript_id": tid, "text": "", "done": True}
                         )
 
@@ -547,13 +598,13 @@ class LiveVoiceBridge:
                         if not isinstance(fn_args, dict):
                             fn_args = {}
 
-                        await client_ws.send_json(
+                        await send_json(
                             {"type": "tool_start", "call_id": call_id, "name": fn_name, "args": fn_args}
                         )
                         tool_res = await self.pc_executor.execute_tool(
                             fn_name, fn_args, backend=current_backend["value"]
                         )
-                        await client_ws.send_json(
+                        await send_json(
                             {"type": "tool_result", "call_id": call_id, "name": fn_name, "result": tool_res}
                         )
                         result_text = str(tool_res.get("message") or tool_res.get("error") or json.dumps(tool_res, ensure_ascii=False))
@@ -581,7 +632,7 @@ class LiveVoiceBridge:
                     elif etype == "error":
                         err_obj = getattr(event, "error", None) if not isinstance(event, dict) else event.get("error")
                         err_msg = getattr(err_obj, "message", None) or str(err_obj or event)
-                        await client_ws.send_json(
+                        await send_json(
                             {"type": "error", "code": "gemini_error", "message": _friendly_live_error(err_msg)}
                         )
                         return False

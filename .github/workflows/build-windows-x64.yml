@@ -61,44 +61,30 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.0.0
+      - name: Publish GitHub Release v4.0.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.0
-          name: "Holi (होली) v4.0.0 — Low-Latency Voice, DPI Click Fix, EN/HI UI, Speaker Lock & Hologram Overlay"
+          tag_name: v4.0.1
+          name: "Holi (होली) v4.0.1 — Fix 'Connecting...' Hang + Live Voice Hardening"
           body: |
-            ## Holi (होली) v4.0.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.0.1 Hotfix — Windows 10/11 (64-bit / x64)
 
-            ### What's New & Fixed in v4.0.0:
-            1. **Ultra-Low-Latency Voice Response (Audio Streaming & Playback Sync Fix):**
-               - Dedicated `AudioWorklet` (`pcm-worklet.js`) emitting 32 ms 16 kHz PCM frames (replacing heavy buffering).
-               - Parallel decoupled WebSocket senders (audio, text, vision no longer block each other).
-               - Pre-warmed 24 kHz interactive `AudioContext` with tight 5 ms lead-in scheduling and live `ttfa` latency badge.
-               - Defaults to `thinking_level: "minimal"` on `gemini-live-1` for fastest voice start.
-            2. **DPI-Aware UI Grounding & Accurate Clicking:**
-               - Per-Monitor DPI Awareness v2 + exact multi-monitor virtual desktop offsets (`SendInput` `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`).
-               - New `inspect_screen_elements` & `click_element` tools so Holi matches exact UIA/SoM labels instead of guessing raw coordinates.
-               - Live Monitor DPI readout in Settings.
-            3. **Full UI Localization (English & हिन्दी — Strictly Decoupled from AI Voice):**
-               - Instant **English / हिन्दी** UI switcher in Settings.
-               - AI Voice Language defaults to **Auto-Detect All Languages** so changing the UI language never restricts what languages Holi understands or speaks.
-            4. **100% Local Owner Voice Lock (Speaker Verification + VAD):**
-               - Record 3–5 short voice samples saved locally as your voiceprint (`%APPDATA%\Holi\voiceprint.npy`).
-               - Real-time cosine similarity filtering against configurable threshold (`0.40`–`0.95`) ignores other voices before forwarding to Gemini.
-               - Built-in zero-dependency NumPy Log-Mel voiceprint & energy/ZCR VAD work out-of-the-box; optional Silero VAD ONNX & ECAPA-TDNN ONNX supported.
-            5. **Local Wake-Word Detection (OpenWakeWord):**
-               - Supports built-in phrases (`hey_jarvis`, `alexa`, `hey_mycroft`) and drop-in custom `hey_holi.onnx` path.
-               - Pipeline: Wake Word → VAD → Owner Speaker Verification → Gemini Live. *(Note: OpenWakeWord does not bundle a pre-trained "Hey Holi" model; install optional `openwakeword` + supply `hey_holi.onnx` for custom phrase.)*
-            6. **Live Captions / Subtitles (`CC` Toggle):**
-               - Dedicated **CC** button right in the voice UI (persisted in Settings) displaying real-time captions for both your speech and Holi's responses.
-            7. **Transparent Always-on-Top Floating Hologram Overlay:**
-               - Lightweight frameless draggable animated Canvas hologram avatar reacting to `idle`, `listening`, `acting`, `speaking`, and live audio levels on top of Windows apps.
+            ### Fixed in v4.0.1:
+            - **Fixed infinite `"Connecting..."` hang when clicking "Start Talking":**
+              - Fixed `ws.onclose` ignoring disconnects during connection setup (`modeRef === "idle"`).
+              - Added strict **22s connection timeout** and **Cancel Connecting** button (clicking the orb while connecting now cancels immediately instead of spawning duplicate sockets).
+              - Wrapped `AudioContext.resume()` and `AudioWorklet.addModule("./pcm-worklet.js")` with **1.5s timeouts** so Electron `file://` audio loading never stalls—cleanly falling back to `ScriptProcessor(1024)`.
+              - Added live connection stage status text (`Requesting mic...` → `Connecting to Holi...` → `Creating Gemini session...` → `Opening live audio stream...`).
+              - Added `asyncio.Lock` (`safe_send_json`) around WebSocket writes so voice-verify/wake-word events and audio frames never collide.
+              - Added explicit `timeout=18.0` on `interactions.create`, `timeout=20.0` on `interactions.connect`, and automatic `thinking_level: "low"` retry on `INVALID_ARGUMENT`.
+              - Bundled `certifi`, `truststore`, `httpx2`, and `httpcore2` explicitly in `holi-backend.exe` for reliable TLS/HTTP2 on Windows x64 (`google-genai 3.12+`).
+              - Added full error guards around `google-genai` import and `/api/live/ws` so exact error reasons always appear in the UI.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.0.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.0.0-x64.exe** — Portable Standalone (run directly without installing)
+            - **Holi-4.0.1-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.0.1-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.0.0-x64.exe
-            desktop/release/Holi-Portable-4.0.0-x64.exe
+            desktop/release/Holi-4.0.1-x64.exe
+            desktop/release/Holi-Portable-4.0.1-x64.exe
           draft: false
           prerelease: false
