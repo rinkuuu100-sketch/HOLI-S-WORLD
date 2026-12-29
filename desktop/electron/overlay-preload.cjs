@@ -6,5 +6,10 @@ contextBridge.exposeInMainWorld("holiOverlay", {
     ipcRenderer.on("holi:overlay-state", handler);
     return () => ipcRenderer.removeListener("holi:overlay-state", handler);
   },
+  onLip: (cb) => {
+    const handler = (_ev, payload) => cb(payload);
+    ipcRenderer.on("holi:overlay-lip", handler);
+    return () => ipcRenderer.removeListener("holi:overlay-lip", handler);
+  },
   sendAction: (action) => ipcRenderer.send("holi:overlay-action", action),
 });

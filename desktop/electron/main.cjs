@@ -46,9 +46,9 @@ function createOverlayWindow() {
 
   overlayWindow = new BrowserWindow({
     width: 280,
-    height: 335,
+    height: 395,
     x: Math.max(0, width - 300),
-    y: Math.max(0, height - 360),
+    y: Math.max(0, height - 420),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -200,6 +200,12 @@ app.whenReady().then(async () => {
   ipcMain.on("holi:overlay-state", (_ev, payload) => {
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.webContents.send("holi:overlay-state", payload);
+    }
+  });
+
+  ipcMain.on("holi:overlay-lip", (_ev, payload) => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send("holi:overlay-lip", payload);
     }
   });
 

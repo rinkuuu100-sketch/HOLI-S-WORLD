@@ -51,6 +51,20 @@ interface Props {
     captionsEnabled: boolean;
     captionText: string;
   }) => void;
+  onSendLipSync?: (payload: {
+    active?: boolean;
+    reset?: boolean;
+    source?: "gemini" | "tts";
+    speechId?: string;
+    delta?: string;
+    text?: string;
+    pace?: number;
+    boundaryChar?: number;
+    rms?: number;
+    low?: number;
+    mid?: number;
+    high?: number;
+  }) => void;
 }
 
 const DEMO_SEQUENCE: Array<{ state: HologramState; hi: string; en: string; ms: number }> = [
@@ -145,6 +159,7 @@ export function PrismHomeView({
   onScanScreen,
   onOpenStudio,
   onSyncOverlay,
+  onSendLipSync,
 }: Props) {
   const tl = copy[lang].live;
 
@@ -183,6 +198,9 @@ export function PrismHomeView({
   const workletRef = useRef<AudioWorkletNode | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const playCtxRef = useRef<AudioContext | null>(null);
+  const playAnalyserRef = useRef<AnalyserNode | null>(null);
+  const lipPumpRafRef = useRef<number>(0);
+  const lipLastSendRef = useRef<number>(0);
   const nextPlayTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const recognitionRef = useRef<any>(null);
@@ -275,6 +293,9 @@ export function PrismHomeView({
 
   const appendStreamingTranscript = (tid: string, role: "user" | "holi", delta: string) => {
     if (!delta) return;
+    if (role === "holi") {
+      onSendLipSync?.({ active: true, source: "gemini", speechId: tid || undefined, delta });
+    }
     const key = tid ? `tr_${role}_${tid}` : "";
     setMessages((prev) => {
       if (key) {
@@ -306,10 +327,65 @@ export function PrismHomeView({
     setDemoRunning(false);
   };
 
+  const stopLipPump = (reset = false) => {
+    if (lipPumpRafRef.current) {
+      cancelAnimationFrame(lipPumpRafRef.current);
+      lipPumpRafRef.current = 0;
+    }
+    onSendLipSync?.({ active: false, reset, source: "gemini", rms: 0, low: 0, mid: 0, high: 0 });
+  };
+
+  const startLipPump = () => {
+    if (lipPumpRafRef.current) return;
+    const analyser = playAnalyserRef.current;
+    if (!analyser) return;
+    const freqBins = new Uint8Array(analyser.frequencyBinCount);
+    const timeBins = new Uint8Array(analyser.fftSize);
+    const avgRange = (lo: number, hi: number) => {
+      const a = Math.max(0, lo);
+      const b = Math.min(freqBins.length, hi);
+      if (b <= a) return 0;
+      let sum = 0;
+      for (let i = a; i < b; i++) sum += freqBins[i];
+      return Math.min(1, (sum / ((b - a) * 255)) * 1.9);
+    };
+    const tick = (now: number) => {
+      if (!playAnalyserRef.current || activeSourcesRef.current.length === 0) {
+        stopLipPump(false);
+        return;
+      }
+      if (now - lipLastSendRef.current >= 32) {
+        lipLastSendRef.current = now;
+        playAnalyserRef.current.getByteFrequencyData(freqBins);
+        playAnalyserRef.current.getByteTimeDomainData(timeBins);
+        let sq = 0;
+        for (let i = 0; i < timeBins.length; i++) {
+          const v = (timeBins[i] - 128) / 128;
+          sq += v * v;
+        }
+        const rms = Math.min(1, Math.sqrt(sq / timeBins.length) * 4.2);
+        // 24 kHz / 256 FFT = 93.75 Hz per bin
+        const low = avgRange(1, 5);   // ~120–470 Hz
+        const mid = avgRange(5, 17);  // ~470–1600 Hz
+        const high = avgRange(17, 56);// ~1600–5250 Hz
+        audioLevelRef.current = rms;
+        onSendLipSync?.({ active: true, source: "gemini", rms, low, mid, high });
+      }
+      lipPumpRafRef.current = requestAnimationFrame(tick);
+    };
+    lipPumpRafRef.current = requestAnimationFrame(tick);
+  };
+
   const ensurePlaybackCtx = () => {
     if (!playCtxRef.current || playCtxRef.current.state === "closed") {
-      playCtxRef.current = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
-      nextPlayTimeRef.current = playCtxRef.current.currentTime;
+      const ctx = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.52;
+      analyser.connect(ctx.destination);
+      playCtxRef.current = ctx;
+      playAnalyserRef.current = analyser;
+      nextPlayTimeRef.current = ctx.currentTime;
     }
     if (playCtxRef.current.state === "suspended") {
       playCtxRef.current.resume().catch(() => {});
@@ -324,6 +400,7 @@ export function PrismHomeView({
       } catch {}
     }
     activeSourcesRef.current = [];
+    stopLipPump(true);
     if (playCtxRef.current) nextPlayTimeRef.current = playCtxRef.current.currentTime;
   };
 
@@ -338,7 +415,11 @@ export function PrismHomeView({
     buffer.copyToChannel(floatData, 0);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.connect(ctx.destination);
+    if (playAnalyserRef.current) {
+      src.connect(playAnalyserRef.current);
+    } else {
+      src.connect(ctx.destination);
+    }
     const now = ctx.currentTime;
     if (nextPlayTimeRef.current < now || nextPlayTimeRef.current - now > 1.2) {
       nextPlayTimeRef.current = now + 0.005;
@@ -346,10 +427,12 @@ export function PrismHomeView({
     src.start(nextPlayTimeRef.current);
     nextPlayTimeRef.current += buffer.duration;
     activeSourcesRef.current.push(src);
+    startLipPump();
     src.onended = () => {
       activeSourcesRef.current = activeSourcesRef.current.filter((x) => x !== src);
       if (activeSourcesRef.current.length === 0 && modeRef.current === "gemini_live") {
         audioLevelRef.current = 0;
+        stopLipPump(false);
         onChangeState("listening", lang === "hi" ? "सुन रही हूँ — बोलिए" : "Listening — go ahead");
       }
     };
@@ -360,11 +443,25 @@ export function PrismHomeView({
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       if (aiLanguage && aiLanguage !== "auto") u.lang = aiLanguage;
-      u.rate = 1.05;
+      const pace = 1.05;
+      u.rate = pace;
+      const speechId = `tts_${Date.now()}`;
       onChangeState("acting", text);
-      u.onend = () => onChangeState(modeRef.current !== "idle" ? "listening" : "idle");
+      onSendLipSync?.({ active: true, reset: true, source: "tts", speechId, text, pace });
+      u.onboundary = (ev) => {
+        if (typeof ev.charIndex === "number") {
+          onSendLipSync?.({ active: true, source: "tts", speechId, boundaryChar: ev.charIndex });
+        }
+      };
+      const done = () => {
+        onSendLipSync?.({ active: false, reset: true, source: "tts", rms: 0, low: 0, mid: 0, high: 0 });
+        onChangeState(modeRef.current !== "idle" ? "listening" : "idle");
+      };
+      u.onend = done;
+      u.onerror = done;
       window.speechSynthesis.speak(u);
     } catch {
+      onSendLipSync?.({ active: false, reset: true, source: "tts", rms: 0, low: 0, mid: 0, high: 0 });
       onChangeState(modeRef.current !== "idle" ? "listening" : "idle");
     }
   };

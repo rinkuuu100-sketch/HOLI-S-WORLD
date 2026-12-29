@@ -61,33 +61,30 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.2.0
+      - name: Publish GitHub Release v4.3.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.2.0
-          name: "Holi (होली) v4.2.0 — Unified Liquid Glass UI + Interactive Floating Hologram Overlay"
+          tag_name: v4.3.0
+          name: "Holi (होली) v4.3.0 — 3D Cartoon Avatar Overlay & Phoneme Lip-Sync"
           body: |
-            ## Holi (होली) v4.2.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.3.0 — Windows 10/11 (64-bit / x64)
 
-            ### Changes in v4.2.0:
-            - **Completely Replaced the Old Voice UI with ONE Unified Liquid Glass Design:**
-              - Removed the separate `Hologram Hub` / `Gemini Live Call` split and old `LiveView` UI.
-              - The new **8-state organic `HoliHologram` orb** (`HOLI-S-WORLD`) now directly powers **real Gemini Live Voice** (`httpx` REST fast session creation, `AudioWorklet`, `Diagnose`, `ttfa` latency badge, local Speaker Lock, Wake Word, `Mute`, `Screen Vision`, and live `CC` captions).
-            - **Auto-Popup Floating Holographic Overlay with Built-In Controls:**
-              - Automatically pops up on the side of your Windows screen when Holi starts (always-on-top, transparent, draggable).
-              - Upgraded orb canvas to match the exact **Liquid Glass 8-state organic hologram** with live audio reactivity.
-              - Built-in glass controls right on the overlay:
-                1. **Mic (`Start / Stop Live Voice`)** — click orb or mic button to talk!
-                2. **Live Subtitles / Captions (`CC`)** — toggles floating live caption strip on the overlay & syncs with the main app!
-                3. **Open / Expand Main App** — brings up and maximizes the main Holi window!
-                4. **Settings** — opens the main window directly on Settings!
-                5. **Hide (`×`)** — hides the overlay cleanly (toggle back anytime from header `Orbit` icon or Settings).
+            ### Changes in v4.3.0 (Overlay Replacement Only):
+            - **Replaced Floating Holographic Overlay with Your 3D Cartoon Avatar (`rinkuuu100-sketch/avt`):**
+              - Integrated the exact `holi_clean_happy.png` 3D cartoon portrait using a **100% free, open-source, zero-dependency WebGL Live2D-style vertex & fragment muscle shader** (bundled offline for zero CORS/network failures on Windows 10/11 x64, with Canvas2D fallback).
+              - Includes flowing wavy hair breeze + inertia lag, natural cursor-tracking eye gaze, micro-saccades, autonomous/transition blinking, brow expressions, cheek lift, subsurface blush, and smooth bottom glass dissolve.
+            - **Fixed Natural Phoneme + Blendshape Lip-Sync with Live Gemini Voice:**
+              - Added dual-locked English + Hindi/Devanagari + Hinglish **phoneme-to-viseme** scheduling (`WORD_VISEME_MAP`, `HINDI_WORD_MAP`, co-articulation smoothing) fused with real-time **24 kHz output audio RMS & 3-band formant analysis** (`low`/`mid`/`high`).
+              - Driven by monotone-clamped C¹ Catmull-Rom splines and critically-damped 2nd-order muscle springs (jaw drop, lip rounding/pucker, bilabial `M/B/P` press, teeth/tongue cavity) — closes cleanly on pauses and interruptions.
+              - Also syncs Quick Voice (`speechSynthesis`) word boundaries via PLL tracking.
+            - **Everything Else Kept 100% Intact:**
+              - Gemini Live voice pipeline, main Liquid Glass UI, settings, grounding, workflows, and all 5 floating overlay controls (`Mic`, `CC` live subtitles, `Open/Expand`, `Settings`, `Hide`) remain unchanged.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.2.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.2.0-x64.exe** — Portable Standalone
+            - **Holi-4.3.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.3.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.2.0-x64.exe
-            desktop/release/Holi-Portable-4.2.0-x64.exe
+            desktop/release/Holi-4.3.0-x64.exe
+            desktop/release/Holi-Portable-4.3.0-x64.exe
           draft: false
           prerelease: false
