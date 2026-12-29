@@ -99,6 +99,10 @@ export const api = {
       tools: string[];
       tool_count: number;
     }>("/api/live/config"),
+  liveDiagnose: () =>
+    request<{ ok: boolean; step: string; model?: string; elapsed_ms?: number; message?: string; error?: string }>(
+      "/api/live/diagnose"
+    ),
   liveCommand: (payload: { text: string; backend: string }) =>
     request<{ matched: boolean; tool: string | null; args?: Record<string, any>; reply: string; result: any }>(
       "/api/live/command",

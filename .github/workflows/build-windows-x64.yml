@@ -61,30 +61,25 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.0.1
+      - name: Publish GitHub Release v4.0.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.1
-          name: "Holi (होली) v4.0.1 — Fix 'Connecting...' Hang + Live Voice Hardening"
+          tag_name: v4.0.2
+          name: "Holi (होली) v4.0.2 — Instant Async Session Creation (Fixes 'Creating Gemini session...' Hang)"
           body: |
-            ## Holi (होली) v4.0.1 Hotfix — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.0.2 Hotfix — Windows 10/11 (64-bit / x64)
 
-            ### Fixed in v4.0.1:
-            - **Fixed infinite `"Connecting..."` hang when clicking "Start Talking":**
-              - Fixed `ws.onclose` ignoring disconnects during connection setup (`modeRef === "idle"`).
-              - Added strict **22s connection timeout** and **Cancel Connecting** button (clicking the orb while connecting now cancels immediately instead of spawning duplicate sockets).
-              - Wrapped `AudioContext.resume()` and `AudioWorklet.addModule("./pcm-worklet.js")` with **1.5s timeouts** so Electron `file://` audio loading never stalls—cleanly falling back to `ScriptProcessor(1024)`.
-              - Added live connection stage status text (`Requesting mic...` → `Connecting to Holi...` → `Creating Gemini session...` → `Opening live audio stream...`).
-              - Added `asyncio.Lock` (`safe_send_json`) around WebSocket writes so voice-verify/wake-word events and audio frames never collide.
-              - Added explicit `timeout=18.0` on `interactions.create`, `timeout=20.0` on `interactions.connect`, and automatic `thinking_level: "low"` retry on `INVALID_ARGUMENT`.
-              - Bundled `certifi`, `truststore`, `httpx2`, and `httpcore2` explicitly in `holi-backend.exe` for reliable TLS/HTTP2 on Windows x64 (`google-genai 3.12+`).
-              - Added full error guards around `google-genai` import and `/api/live/ws` so exact error reasons always appear in the UI.
+            ### Fixed in v4.0.2:
+            - **Fixed hang on `"Creating Gemini session..."`:**
+              - Replaced synchronous `client.interactions.create` inside `asyncio.to_thread` (which can stall in `truststore`/`httpx2`/hidden `tenacity` retries on Windows x64) with direct async **`httpx.AsyncClient`** `POST https://generativelanguage.googleapis.com/v1beta/interactions` (same proven client as `Test API & Load Models`).
+              - Strict timeouts (`connect=5s`, `read=10s`), zero hidden retries, and exact HTTP status + Gemini error message extraction.
+              - Live elapsed seconds counter during connection (`Creating Gemini session... (2s)`) + **Diagnose Connection** button (`/api/live/diagnose`) right inside the error banner.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.0.1-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.0.1-x64.exe** — Portable Standalone
+            - **Holi-4.0.2-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.0.2-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.0.1-x64.exe
-            desktop/release/Holi-Portable-4.0.1-x64.exe
+            desktop/release/Holi-4.0.2-x64.exe
+            desktop/release/Holi-Portable-4.0.2-x64.exe
           draft: false
           prerelease: false

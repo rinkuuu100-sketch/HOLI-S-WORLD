@@ -124,6 +124,60 @@ def _is_leading_zero_pcm(pcm_bytes: bytes) -> bool:
     return len(pcm_bytes) <= 4 and all(b == 0 for b in pcm_bytes)
 
 
+def _extract_gemini_rest_error(status_code: int, body_text: str) -> str:
+    """Extract clean human-readable message from Gemini REST JSON error body."""
+    raw = (body_text or "").strip()
+    msg = raw[:280]
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list) and parsed:
+            parsed = parsed[0]
+        if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+            err = parsed["error"]
+            msg = str(err.get("message") or msg)[:260]
+    except Exception:
+        pass
+    return _friendly_live_error(f"HTTP {status_code}: {msg}")
+
+
+async def _create_interaction_rest(
+    *,
+    api_key: str,
+    payload: dict[str, Any],
+    timeout_s: float = 10.0,
+) -> tuple[str, int]:
+    """
+    Fast direct async REST POST /v1beta/interactions via httpx (bypasses google-genai
+    synchronous thread/truststore/tenacity retries that can stall on Windows x64).
+    Returns (interaction_id, elapsed_ms).
+    """
+    import httpx
+
+    body = {
+        "model": payload["model"],
+        "store": False,
+        "system_instruction": payload["system_instruction"],
+        "tools": payload["tools"],
+        "generation_config": payload["generation_config"],
+    }
+    t0 = time.perf_counter()
+    timeout = httpx.Timeout(connect=5.0, read=timeout_s, write=5.0, pool=5.0)
+    async with httpx.AsyncClient(timeout=timeout) as http_client:
+        r = await http_client.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"},
+            json=body,
+        )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000)
+    if r.status_code >= 400:
+        raise RuntimeError(_extract_gemini_rest_error(r.status_code, r.text))
+    data = r.json()
+    interaction_id = str(data.get("id") or data.get("name") or "").strip()
+    if not interaction_id:
+        raise RuntimeError(f"Gemini returned empty interaction id (HTTP {r.status_code}, {elapsed_ms}ms)")
+    return interaction_id, elapsed_ms
+
+
 async def create_live_interaction(
     api_key: str,
     voice: str = DEFAULT_VOICE,
@@ -132,33 +186,25 @@ async def create_live_interaction(
     model: str = DEFAULT_LIVE_MODEL,
     mint_auth_token: bool = True,
 ) -> dict[str, Any]:
-    """Create a Live Interaction via official google-genai SDK (`v1beta`)."""
-    from google import genai  # type: ignore
-
+    """Create a Live Interaction via fast async v1beta REST (+ optional auth_token via SDK)."""
     payload = build_live_interaction_payload(
         voice=voice,
         language=language,
         thinking_level=thinking_level,
         model=model,
     )
-    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
-    interaction = await asyncio.to_thread(
-        client.interactions.create,
-        model=payload["model"],
-        store=False,
-        system_instruction=payload["system_instruction"],
-        tools=payload["tools"],
-        generation_config=payload["generation_config"],
-        api_version="v1beta",
-    )
-    interaction_id = getattr(interaction, "id", None) or str(interaction)
+    interaction_id, elapsed_ms = await _create_interaction_rest(api_key=api_key, payload=payload, timeout_s=10.0)
     out: dict[str, Any] = {
         "interaction_id": interaction_id,
         "model": payload["model"],
         "voice": voice or DEFAULT_VOICE,
         "language": language or "auto",
+        "create_ms": elapsed_ms,
     }
     if mint_auth_token:
+        from google import genai  # type: ignore
+
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": 10000})
         tok = await asyncio.to_thread(
             client.interactions.auth_tokens.create,
             interaction_id,
@@ -171,8 +217,8 @@ async def create_live_interaction(
 class LiveVoiceBridge:
     """
     Ultra-low-latency decoupled bidirectional proxy:
+      - Direct async httpx REST session creation (zero thread/truststore/tenacity stalls!)
       - Separate dedicated tasks for mic audio, text barge-in, screen vision, and Gemini receive
-        (eliminates the 120 ms wait_for stall!)
       - Local Wake Word -> Silero/Energy VAD -> Owner Speaker Verification gate before forwarding audio
       - Emits click_ripple events & latency telemetry
     """
@@ -228,8 +274,50 @@ class LiveVoiceBridge:
         chosen_model = model if model in SUPPORTED_LIVE_MODELS else DEFAULT_LIVE_MODEL
         is_duplex = chosen_model == "gemini-live-duplex-1"
 
+        await safe_send_json({"type": "status", "status": "creating_session", "message": "Creating Gemini Live session..."})
+
+        # Step 1: Fast async REST POST /v1beta/interactions (no hidden SDK retries or thread deadlocks)
+        try:
+            payload = build_live_interaction_payload(
+                voice=voice,
+                language=language,
+                thinking_level=thinking_level,
+                model=chosen_model,
+            )
+            try:
+                interaction_id, create_ms = await _create_interaction_rest(
+                    api_key=api_key,
+                    payload=payload,
+                    timeout_s=10.0,
+                )
+            except Exception as first_exc:
+                err_low = str(first_exc).lower()
+                if ("thinking" in err_low or "speech_config" in err_low or "invalid_argument" in err_low) and thinking_level != "low":
+                    fb_payload = build_live_interaction_payload(
+                        voice=voice,
+                        language=language,
+                        thinking_level="low",
+                        model=chosen_model,
+                    )
+                    interaction_id, create_ms = await _create_interaction_rest(
+                        api_key=api_key,
+                        payload=fb_payload,
+                        timeout_s=8.0,
+                    )
+                else:
+                    raise
+        except Exception as exc:
+            err_name = type(exc).__name__
+            msg = str(exc) if "http " in str(exc).lower() or "gemini" in str(exc).lower() else f"Session create timeout/error ({err_name}): {str(exc)[:180]}"
+            await safe_send_json({"type": "error", "code": "create_failed", "message": msg})
+            await client_ws.close(code=1011)
+            return
+
+        # Step 2: Import SDK only for Live WebSocket stream attachment
         try:
             from google import genai  # type: ignore
+
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": 15000})
         except Exception as exc:
             await safe_send_json(
                 {
@@ -241,55 +329,6 @@ class LiveVoiceBridge:
             await client_ws.close(code=1011)
             return
 
-        await safe_send_json({"type": "status", "status": "creating_session", "message": "Creating Gemini Live session..."})
-
-        try:
-            payload = build_live_interaction_payload(
-                voice=voice,
-                language=language,
-                thinking_level=thinking_level,
-                model=chosen_model,
-            )
-            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
-            try:
-                interaction = await asyncio.to_thread(
-                    client.interactions.create,
-                    model=payload["model"],
-                    store=False,
-                    system_instruction=payload["system_instruction"],
-                    tools=payload["tools"],
-                    generation_config=payload["generation_config"],
-                    api_version="v1beta",
-                    timeout=18.0,
-                )
-            except Exception as first_exc:
-                err_low = str(first_exc).lower()
-                if "thinking" in err_low or "speech_config" in err_low or "invalid_argument" in err_low:
-                    # Retry once with conservative defaults ("low" thinking + clean voice config)
-                    fb_payload = build_live_interaction_payload(
-                        voice=voice,
-                        language=language,
-                        thinking_level="low",
-                        model=chosen_model,
-                    )
-                    interaction = await asyncio.to_thread(
-                        client.interactions.create,
-                        model=fb_payload["model"],
-                        store=False,
-                        system_instruction=fb_payload["system_instruction"],
-                        tools=fb_payload["tools"],
-                        generation_config=fb_payload["generation_config"],
-                        api_version="v1beta",
-                        timeout=18.0,
-                    )
-                else:
-                    raise
-            interaction_id = getattr(interaction, "id", None) or str(interaction)
-        except Exception as exc:
-            await safe_send_json({"type": "error", "code": "create_failed", "message": _friendly_live_error(exc)})
-            await client_ws.close(code=1011)
-            return
-
         await safe_send_json(
             {
                 "type": "session_starting",
@@ -297,7 +336,8 @@ class LiveVoiceBridge:
                 "model": chosen_model,
                 "voice": voice,
                 "language": language or "auto",
-                "message": "Opening live audio stream...",
+                "create_ms": create_ms,
+                "message": f"Opening live audio stream... ({create_ms}ms)",
             }
         )
 

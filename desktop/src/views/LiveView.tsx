@@ -105,6 +105,8 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
   const [mode, setMode] = useState<"idle" | "gemini_live" | "quick_voice">("idle");
   const [orbState, setOrbState] = useState<"idle" | "listening" | "speaking" | "acting" | "connecting">("idle");
   const [connectStep, setConnectStep] = useState("");
+  const [connectElapsed, setConnectElapsed] = useState(0);
+  const [diagnosing, setDiagnosing] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
   const [textInput, setTextInput] = useState("");
   const [lines, setLines] = useState<ChatLine[]>([]);
@@ -120,6 +122,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const recognitionRef = useRef<any>(null);
   const connectTimerRef = useRef<number | null>(null);
+  const connectTickRef = useRef<number | null>(null);
   const mutedRef = useRef(false);
   const modeRef = useRef<"idle" | "gemini_live" | "quick_voice">("idle");
   const orbStateRef = useRef<"idle" | "listening" | "speaking" | "acting" | "connecting">("idle");
@@ -306,6 +309,26 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
       window.clearTimeout(connectTimerRef.current);
       connectTimerRef.current = null;
     }
+    if (connectTickRef.current !== null) {
+      window.clearInterval(connectTickRef.current);
+      connectTickRef.current = null;
+    }
+  };
+
+  const runDiagnose = async () => {
+    setDiagnosing(true);
+    try {
+      const res = await api.liveDiagnose();
+      if (res.ok) {
+        setErrorMsg(`✓ Diagnose OK: ${res.message || "Session ready"} (${res.model || liveModel})`);
+      } else {
+        setErrorMsg(`✕ Diagnose [${res.step}]: ${res.error || "failed"}`);
+      }
+    } catch (e: any) {
+      setErrorMsg(`✕ Diagnose error: ${e?.message || e}`);
+    } finally {
+      setDiagnosing(false);
+    }
   };
 
   const stopAll = () => {
@@ -360,6 +383,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
     setMode("idle");
     setOrbState("idle");
     setConnectStep("");
+    setConnectElapsed(0);
     setAudioLevel(0);
     setSpeakerBadge("");
   };
@@ -371,9 +395,16 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
     }
     setErrorMsg("");
     setTtfaMs(null);
+    setConnectElapsed(0);
     setOrbState("connecting");
     setConnectStep(lang === "hi" ? "माइक शुरू हो रहा है..." : "Requesting mic...");
     ensurePlaybackCtx(); // Pre-warm audio output immediately inside click gesture
+
+    const startedAt = Date.now();
+    clearConnectTimer();
+    connectTickRef.current = window.setInterval(() => {
+      setConnectElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
 
     let gotReady = false;
     let sawServerError = false;
@@ -407,18 +438,17 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
       );
       wsRef.current = ws;
 
-      // Guarantee UI can NEVER hang on "Connecting..." forever
-      clearConnectTimer();
+      // Backend REST timeout is 10s (max 18s with fallback); 25s UI guard ensures backend error always arrives first
       connectTimerRef.current = window.setTimeout(() => {
         if (!gotReady) {
           setErrorMsg(
             lang === "hi"
-              ? "कनेक्ट होने में बहुत समय लग रहा है (Timeout)। Settings → Test API & Load Models और इंटरनेट कनेक्शन जाँचें।"
-              : "Connection timed out after 22s. Check Settings → Test API & Load Models and your internet connection."
+              ? "कनेक्ट टाइमआउट (25s)। नीचे 'Diagnose' दबाकर सटीक कारण देखें।"
+              : "Connection timed out after 25s. Click 'Diagnose' below to see the exact error."
           );
           stopAll();
         }
-      }, 22000);
+      }, 25000);
 
       ws.onmessage = (ev) => {
         try {
@@ -426,7 +456,9 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
           if (msg.type === "status" && msg.status === "creating_session") {
             setConnectStep(lang === "hi" ? "Gemini सेशन बन रहा है..." : "Creating Gemini session...");
           } else if (msg.type === "session_starting") {
-            setConnectStep(lang === "hi" ? "लाइव ऑडियो स्ट्रीम खुल रही है..." : "Opening live audio stream...");
+            setConnectStep(
+              msg.message || (lang === "hi" ? "लाइव ऑडियो स्ट्रीम खुल रही है..." : "Opening live audio stream...")
+            );
           } else if (msg.type === "ready") {
             gotReady = true;
             clearConnectTimer();
@@ -698,7 +730,7 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
         <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2 text-[10px] text-slate-400">
           <span>
             {orbState === "connecting" && connectStep
-              ? connectStep
+              ? `${connectStep} (${connectElapsed}s)`
               : mode === "idle"
               ? t.hotkeyHint
               : `${liveReady ? voice : "Quick Voice"} • ${backend === "local_windows" ? "Live PC" : "Sandbox"}`}
@@ -756,8 +788,16 @@ export function LiveView({ lang, compact = true, onOpenSettings, onConfigChanged
       )}
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
-          {errorMsg}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+          <span className="min-w-0 flex-1 break-words">{errorMsg}</span>
+          <button
+            type="button"
+            disabled={diagnosing}
+            onClick={runDiagnose}
+            className="shrink-0 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+          >
+            {diagnosing ? "Testing..." : "Diagnose"}
+          </button>
         </div>
       )}
 

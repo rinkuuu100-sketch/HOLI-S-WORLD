@@ -593,6 +593,38 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             "tool_count": len(LIVE_PC_TOOL_DECLARATIONS),
         }
 
+    @app.get("/api/live/diagnose")
+    async def live_diagnose() -> dict[str, Any]:
+        from holi.live.session import _create_interaction_rest, build_live_interaction_payload
+
+        key = _resolve_gemini_key()
+        p = ctx.config_store.config.providers
+        if not key:
+            return {"ok": False, "step": "api_key", "error": "No Gemini API key saved in Settings."}
+        try:
+            payload = build_live_interaction_payload(
+                voice=p.live_voice or DEFAULT_VOICE,
+                language=p.live_language or "auto",
+                thinking_level="minimal",
+                model=p.live_model or DEFAULT_LIVE_MODEL,
+            )
+            iid, ms = await _create_interaction_rest(api_key=key, payload=payload, timeout_s=10.0)
+            return {
+                "ok": True,
+                "step": "interactions_create",
+                "model": payload["model"],
+                "interaction_id": iid[:24] + "...",
+                "elapsed_ms": ms,
+                "message": f"Session created OK in {ms} ms!",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "step": "interactions_create",
+                "model": p.live_model or DEFAULT_LIVE_MODEL,
+                "error": f"{type(exc).__name__}: {str(exc)[:260]}",
+            }
+
     @app.post("/api/live/session")
     async def live_create_session(req: LiveSessionRequest) -> dict[str, Any]:
         key = _resolve_gemini_key()

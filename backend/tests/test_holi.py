@@ -415,6 +415,21 @@ def test_v4_api_monitor_grounding_voice_and_decoupled_settings() -> None:
                 assert lc["live_captions_enabled"] is False
                 assert lc["hologram_overlay_enabled"] is True
                 assert any(x["code"] == "auto" for x in lc["languages"])
+
+                # 5. Diagnose endpoint reports clean JSON when key is missing
+                dg = client.get("/api/live/diagnose")
+                assert dg.status_code == 200
+                assert dg.json()["ok"] is False
+                assert dg.json()["step"] == "api_key"
         finally:
             app.state.holi.storage.close()
+
+
+def test_extract_gemini_rest_error() -> None:
+    from holi.live.session import _extract_gemini_rest_error
+
+    msg = _extract_gemini_rest_error(400, '[{"error":{"code":400,"message":"API key not valid."}}]')
+    assert "API Key" in msg or "400" in msg
+    msg429 = _extract_gemini_rest_error(429, '{"error":{"code":429,"message":"quota exceeded"}}')
+    assert "rate limit" in msg429.lower()
 
