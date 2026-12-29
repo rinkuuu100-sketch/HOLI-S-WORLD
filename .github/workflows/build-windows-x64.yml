@@ -61,33 +61,28 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.6.0
+      - name: Publish GitHub Release v4.6.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.6.0
-          name: "Holi (होली) v4.6.0 — Automated Issue & Task Log, Draggable Borderless Overlay, Win11 Insider 10.0.29728 Fix"
+          tag_name: v4.6.1
+          name: "Holi (होली) v4.6.1 — Hotfix for Gemini Live tools[24] 'type' Schema Error"
           body: |
-            ## Holi (होली) v4.6.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.6.1 — Windows 10/11 (64-bit / x64)
 
-            ### New in v4.6.0:
-            - **Automated Issue & Task Log (`Logs` / `लॉग` Tab):**
-              - Automatically records UI tracking errors, UIA/COM issues, failed PC commands, and unhandled live session errors with full context (`os_version`, `build`, `is_insider_experimental`, `dpi_scale`, `uia_strategy`, `uia_error`, `window_title`, `args`).
-              - Collapses rapid duplicate failures (`×2`, `×3`…) cleanly into one entry.
-              - **Voice Dictation & Quick-Add:** Dictate system upgrades, bugs, or new feature requests directly in **Live Voice** (`log_issue_or_request` / `list_issue_log` tools) or via the **Mic Dictate** button inside the `Logs` tab.
-              - **Centralized Batch Review:** Filter by type/status, expand captured JSON context, update status (`Open`, `Reviewing`, `Resolved`, `Dismissed`), clear resolved items, and one-click **Copy Review (.md)** or **Export `.md`**.
+            ### Hotfix in v4.6.1:
+            - Fixed **`HTTP 400: The 'type' parameter is required at 'tools[24]'`** during Gemini Live `interactions_create` / **Diagnose** by adding `"type": "function"` to both `log_issue_or_request` (`tools[24]`) and `list_issue_log` (`tools[25]`).
+            - Added a permanent schema regression test inside `backend/tests/test_holi.py` ensuring **every** Live API tool declaration specifies a valid `type`, `name`, `description`, and `parameters`.
 
-            ### Includes all v4.5.0 Improvements:
-            - **Manually Draggable Floating Overlay** (avatar & background, preserving click-to-talk and double-click controls dock).
-            - **Borderless Full-Window Particles** (fixed canvas, soft elliptical mask, avatar-centered spawn, zero clipping).
-            - **User-Voice-Only Particle Visualizer** (self-contained local mic analyser inside `overlay.html`, `backgroundThrottling: false`, completely still & silent when Holi speaks!).
-            - **Enhanced Realistic Facial Expressions, Dynamic Cheeks & Lip-Sync.**
-            - **WhatsApp Desktop/Web & Windows 11 Insider Preview (`10.0.29728` Experimental Channel) UI Tracking Fixes** (COM apartment init, crash-resilient BFS UIA fallback, child text extraction, hardened `SetForegroundWindow`, chat/contact aliases, no fake sandbox fallback on real Windows).
+            ### Includes everything from v4.6.0 & v4.5.0:
+            - **Automated Issue & Task Log (`Logs` / `लॉग` Tab)** with auto-capture, voice dictation, and Markdown batch-review export.
+            - **Manually Draggable Borderless Floating Overlay** with user-only continuous particle visualizer & enhanced dynamic cheeks/lip-sync.
+            - **WhatsApp Desktop/Web & Windows 11 Insider Preview (`10.0.29728` Experimental Channel)** COM/UIA/BFS/Focus fixes.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.6.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.6.0-x64.exe** — Portable Standalone
+            - **Holi-4.6.1-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.6.1-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.6.0-x64.exe
-            desktop/release/Holi-Portable-4.6.0-x64.exe
+            desktop/release/Holi-4.6.1-x64.exe
+            desktop/release/Holi-Portable-4.6.1-x64.exe
           draft: false
           prerelease: false

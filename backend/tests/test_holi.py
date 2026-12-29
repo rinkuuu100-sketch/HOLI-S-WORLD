@@ -186,6 +186,10 @@ def test_gemini_live_payload_schema() -> None:
     assert any(t.get("type") == "google_search" for t in payload["tools"])
     assert any(t.get("name") == "copy_current_url" for t in payload["tools"])
     assert any(t.get("name") == "focus_window" for t in payload["tools"])
+    for idx, t in enumerate(payload["tools"]):
+        assert t.get("type") in {"google_search", "function"}, f"tools[{idx}] missing valid 'type': {t}"
+        if t["type"] == "function":
+            assert t.get("name") and t.get("description") and isinstance(t.get("parameters"), dict), f"tools[{idx}] invalid function schema: {t}"
 
     # Duplex 1 must NOT send thinking_level: "minimal"
     dup = build_live_interaction_payload(voice="Fola", language="en-US", thinking_level="minimal", model="gemini-live-duplex-1")

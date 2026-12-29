@@ -551,6 +551,7 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "type": "function",
         "name": "log_issue_or_request",
         "description": "Record a user-dictated bug report, UI issue, system upgrade idea, or new feature request into Holi's centralized Issue & Task Log for batch review.",
         "parameters": {
@@ -565,6 +566,7 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "type": "function",
         "name": "list_issue_log",
         "description": "Read entries and open counts from Holi's centralized Issue & Task Log.",
         "parameters": {
