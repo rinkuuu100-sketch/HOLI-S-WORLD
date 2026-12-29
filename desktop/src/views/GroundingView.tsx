@@ -70,7 +70,11 @@ export function GroundingView({ parsedScreen, windows, onParse }: Props) {
             {parsedScreen && <Badge tone="emerald">{parsedScreen.latency_ms} ms</Badge>}
           </div>
           {imgB64 ? (
-            <img src={`data:image/png;base64,${imgB64}`} alt="Screen grounding" className="w-full rounded-xl border border-slate-700" />
+            <img
+              src={`data:${imgB64.startsWith("PHN2Zy") ? "image/svg+xml" : "image/png"};base64,${imgB64}`}
+              alt="Screen grounding"
+              className="w-full rounded-xl border border-slate-700"
+            />
           ) : (
             <div className="flex h-80 items-center justify-center rounded-xl border border-dashed border-slate-700 bg-[#0B0E17] text-sm text-slate-500">
               Click "Parse Now" to inspect Windows controls and Set-of-Mark IDs.

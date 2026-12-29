@@ -61,25 +61,26 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.0.2
+      - name: Publish GitHub Release v4.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.2
-          name: "Holi (होली) v4.0.2 — Instant Async Session Creation (Fixes 'Creating Gemini session...' Hang)"
+          tag_name: v4.1.0
+          name: "Holi (होली) v4.1.0 — New Liquid Glass & Prism Hologram UI + All v4.0.2 Voice Fixes"
           body: |
-            ## Holi (होली) v4.0.2 Hotfix — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.1.0 — Windows 10/11 (64-bit / x64)
 
-            ### Fixed in v4.0.2:
-            - **Fixed hang on `"Creating Gemini session..."`:**
-              - Replaced synchronous `client.interactions.create` inside `asyncio.to_thread` (which can stall in `truststore`/`httpx2`/hidden `tenacity` retries on Windows x64) with direct async **`httpx.AsyncClient`** `POST https://generativelanguage.googleapis.com/v1beta/interactions` (same proven client as `Test API & Load Models`).
-              - Strict timeouts (`connect=5s`, `read=10s`), zero hidden retries, and exact HTTP status + Gemini error message extraction.
-              - Live elapsed seconds counter during connection (`Creating Gemini session... (2s)`) + **Diagnose Connection** button (`/api/live/diagnose`) right inside the error banner.
+            ### New Liquid Glass & Prism Hologram UI (integrated from `HOLI-S-WORLD`):
+            - **4 Live Liquid Glass Themes:** Instant live switcher right below the floating glass header — **Aurora Glass**, **Crystal Mist** (bright frosted light glass), **Obsidian Mercury**, and **Prism Sync** (dynamically tints the ambient optical light mesh to match the active hologram color!).
+            - **8-State Organic Audio-Reactive `HoliHologram` Orb:** Smooth 60fps Canvas fluid ribbons + silk soundwaves + 16-bar live equalizer across `Ready`, `Listening`, `Thinking`, `Scanning Screen`, `Executing`, `Needs Approval`, `Verified Done`, and `Stopped`.
+            - **Dual Voice Workspace:** Switch seamlessly between **Hologram Hub** (new Prism design wired to your real Windows backend) and **Gemini Live Call** (full v4.0.2 real-time voice with fast async `httpx` REST session creation, `CC` live captions, `Diagnose`, local speaker lock, wake word, and `ttfa` latency badge).
+            - **Design Gallery Tab:** View all 4 high-resolution concept mockups & interactive HTML/CSS live theme previews with zoom lightbox.
+            - **Preserved All Windows x64 Controls:** Floating transparent Hologram Overlay (`Orbit`), Always-on-Top `Pin`, decoupled `EN`/`हि` UI language toggle, DPI-aware UIA/SoM clicking, and Emergency `Stop` (`Alt+Shift+Q`).
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.0.2-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.0.2-x64.exe** — Portable Standalone
+            - **Holi-4.1.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.1.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.0.2-x64.exe
-            desktop/release/Holi-Portable-4.0.2-x64.exe
+            desktop/release/Holi-4.1.0-x64.exe
+            desktop/release/Holi-Portable-4.1.0-x64.exe
           draft: false
           prerelease: false

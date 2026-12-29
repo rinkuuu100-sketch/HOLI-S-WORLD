@@ -1,21 +1,28 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: "class",
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        obsidian: "#0B0D14",
-        panel: "#121622",
-        card: "#171C2B",
-        holiSaffron: "#FF7A18",
-        holiMagenta: "#EC4899",
-        holiCyan: "#06B6D4",
-        holiEmerald: "#10B981",
-        holiViolet: "#8B5CF6",
+        ivory: "#F7F6F2",
+        porcelain: "#FFFFFF",
+        stoneRule: "#E2DFD7",
+        ink: "#141518",
+        obsidian: "#0D1117",
+        panel: "#141923",
+        card: "#1B2230",
+        holiSaffron: "#E97817",
+        holiMagenta: "#E1306C",
+        holiCyan: "#0D9488",
+        holiIndigo: "#4F46E5",
+        holiEmerald: "#059669",
+        holiAmber: "#D97706",
+        holiCrimson: "#DC2626",
       },
       fontFamily: {
-        sans: ["'Segoe UI Variable'", "'Segoe UI'", "'Noto Sans Devanagari'", "Inter", "system-ui", "sans-serif"],
-        mono: ["'Cascadia Code'", "'Consolas'", "ui-monospace", "monospace"],
+        sans: ["'Plus Jakarta Sans'", "'Noto Sans Devanagari'", "system-ui", "sans-serif"],
+        mono: ["'JetBrains Mono'", "'Cascadia Code'", "ui-monospace", "monospace"],
       },
     },
   },

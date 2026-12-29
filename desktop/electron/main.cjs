@@ -10,8 +10,8 @@ let isPinned = false;
 const BACKEND_PORT = process.env.HOLI_PORT || "8765";
 const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 
-const COMPACT_SIZE = { width: 440, height: 690 };
-const EXPANDED_SIZE = { width: 1320, height: 840 };
+const COMPACT_SIZE = { width: 1180, height: 780 };
+const EXPANDED_SIZE = { width: 1360, height: 860 };
 
 function startBackendIfBundled() {
   const bundledExe = path.join(process.resourcesPath, "backend", "holi-backend.exe");

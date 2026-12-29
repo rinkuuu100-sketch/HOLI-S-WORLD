@@ -2,44 +2,203 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---- Base Defaults (Aurora Smoked Liquid Glass) ---- */
+:root {
+  --holi-canvas: #090d14;
+  --holi-glass: rgba(20, 27, 40, 0.56);
+  --holi-glass-strong: rgba(16, 22, 34, 0.72);
+  --holi-surface: rgba(20, 27, 40, 0.58);
+  --holi-surface-soft: rgba(255, 255, 255, 0.06);
+  --holi-border: rgba(255, 255, 255, 0.14);
+  --holi-rim: rgba(255, 255, 255, 0.24);
+  --holi-ink: #f8fafc;
+  --holi-muted: #9fb0c7;
+  --holi-shadow: 0 24px 64px -24px rgba(0, 0, 0, 0.65);
+  --holi-blob-1: rgba(233, 120, 23, 0.26);
+  --holi-blob-2: rgba(13, 148, 136, 0.28);
+  --holi-blob-3: rgba(79, 70, 229, 0.24);
+
+  --badge-saffron: #fdba74;
+  --badge-magenta: #f9a8d4;
+  --badge-cyan: #67e8f9;
+  --badge-emerald: #6ee7b7;
+  --badge-violet: #c4b5fd;
+  --badge-red: #fda4af;
+  --badge-amber: #fcd34d;
+  --badge-slate: #cbd5e1;
+}
+
+/* Variation 2: Crystal Mist (Bright Frosted Liquid Glass) */
+:root[data-glass="crystal"] {
+  --holi-canvas: #dce5f0;
+  --holi-glass: rgba(255, 255, 255, 0.48);
+  --holi-glass-strong: rgba(255, 255, 255, 0.68);
+  --holi-surface: rgba(255, 255, 255, 0.56);
+  --holi-surface-soft: rgba(255, 255, 255, 0.42);
+  --holi-border: rgba(255, 255, 255, 0.78);
+  --holi-rim: rgba(255, 255, 255, 0.96);
+  --holi-ink: #0f172a;
+  --holi-muted: #475569;
+  --holi-shadow: 0 22px 54px -20px rgba(30, 58, 95, 0.18);
+  --holi-blob-1: rgba(14, 165, 233, 0.34);
+  --holi-blob-2: rgba(244, 114, 182, 0.26);
+  --holi-blob-3: rgba(251, 191, 36, 0.28);
+
+  --badge-saffron: #9a3412;
+  --badge-magenta: #9f1239;
+  --badge-cyan: #115e59;
+  --badge-emerald: #065f46;
+  --badge-violet: #3730a3;
+  --badge-red: #991b1b;
+  --badge-amber: #92400e;
+  --badge-slate: #334155;
+}
+
+/* Variation 3: Obsidian Mercury (Sleek Dark Mirror Chrome) */
+:root[data-glass="mercury"] {
+  --holi-canvas: #06070a;
+  --holi-glass: rgba(28, 30, 36, 0.52);
+  --holi-glass-strong: rgba(18, 20, 25, 0.76);
+  --holi-surface: rgba(26, 28, 34, 0.62);
+  --holi-surface-soft: rgba(255, 255, 255, 0.055);
+  --holi-border: rgba(226, 232, 240, 0.16);
+  --holi-rim: rgba(248, 250, 252, 0.34);
+  --holi-ink: #f8fafc;
+  --holi-muted: #9ca3af;
+  --holi-shadow: 0 28px 72px -20px rgba(0, 0, 0, 0.85);
+  --holi-blob-1: rgba(148, 163, 184, 0.22);
+  --holi-blob-2: rgba(71, 85, 105, 0.28);
+  --holi-blob-3: rgba(203, 213, 225, 0.14);
+}
+
+/* Variation 4: Prism Sync (Liquid Glass tinted dynamically by active hologram color!) */
+:root[data-glass="prism_sync"] {
+  --holi-canvas: #0a0d14;
+  --holi-glass: rgba(22, 26, 38, 0.48);
+  --holi-glass-strong: rgba(16, 20, 30, 0.68);
+  --holi-surface: rgba(22, 26, 38, 0.56);
+  --holi-surface-soft: rgba(255, 255, 255, 0.065);
+  --holi-border: rgba(255, 255, 255, 0.18);
+  --holi-rim: rgba(255, 255, 255, 0.30);
+  --holi-ink: #f8fafc;
+  --holi-muted: #cbd5e1;
+  --holi-shadow: 0 26px 70px -22px rgba(0, 0, 0, 0.72);
+  --holi-blob-1: var(--holi-sync-color, rgba(233, 120, 23, 0.42));
+  --holi-blob-2: var(--holi-sync-color-2, rgba(13, 148, 136, 0.32));
+  --holi-blob-3: rgba(255, 255, 255, 0.12);
+}
+
+.holi-dark-island {
+  --holi-canvas: #0d1117;
+  --holi-surface: rgba(18, 24, 36, 0.78);
+  --holi-surface-soft: rgba(255, 255, 255, 0.05);
+  --holi-border: rgba(255, 255, 255, 0.14);
+  --holi-ink: #f1f5f9;
+  --holi-muted: #94a3b8;
+  --badge-saffron: #fdba74;
+  --badge-magenta: #f9a8d4;
+  --badge-cyan: #67e8f9;
+  --badge-emerald: #6ee7b7;
+  --badge-violet: #c4b5fd;
+  --badge-red: #fda4af;
+  --badge-amber: #fcd34d;
+  --badge-slate: #cbd5e1;
+  color: #f1f5f9;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
-    background-color: #0b0d14;
-    color: #f1f5f9;
+    background-color: var(--holi-canvas);
+    color: var(--holi-ink);
+    font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+    transition: background-color 420ms ease, color 260ms ease;
   }
 }
 
-/* Subtle Holi prism ambient border & scrollbar */
+/* Primary Holi signature accent */
 .holi-gradient-text {
-  background: linear-gradient(95deg, #ff7a18 0%, #ec4899 42%, #8b5cf6 70%, #06b6d4 100%);
+  background: linear-gradient(95deg, #e97817 0%, #e1306c 48%, #0d9488 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
 .holi-gradient-bg {
-  background: linear-gradient(110deg, #ff7a18 0%, #ec4899 50%, #06b6d4 100%);
+  background: linear-gradient(115deg, #ea580c 0%, #e1306c 52%, #0d9488 100%);
 }
 
+/* Core Liquid Glass Surfaces */
+.liquid-glass {
+  background: var(--holi-glass);
+  border: 1px solid var(--holi-border);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  box-shadow:
+    var(--holi-shadow),
+    inset 0 1px 0 var(--holi-rim),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  transition: background 360ms ease, border-color 360ms ease, box-shadow 360ms ease;
+}
+
+.liquid-glass-strong {
+  background: var(--holi-glass-strong);
+  border-color: var(--holi-border);
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--holi-rim);
+}
+
+.liquid-glass-subtle {
+  background: var(--holi-surface-soft);
+  border: 1px solid var(--holi-border);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* Keep .glass-panel synced with Liquid Glass across every tab */
 .glass-panel {
-  background: rgba(18, 22, 34, 0.78);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: var(--holi-glass);
+  border: 1px solid var(--holi-border);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow:
+    var(--holi-shadow),
+    inset 0 1px 0 var(--holi-rim);
+}
+
+@keyframes holi-ambient-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(28px, -18px, 0) scale(1.08);
+  }
+}
+
+.liquid-blob {
+  animation: holi-ambient-float 16s ease-in-out infinite;
+  transition: background-color 700ms ease;
+}
+
+.liquid-blob-delay {
+  animation: holi-ambient-float 21s ease-in-out infinite reverse;
+  transition: background-color 700ms ease;
 }
 
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.28);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(236, 72, 153, 0.45);
+  background: rgba(225, 48, 108, 0.45);
 }

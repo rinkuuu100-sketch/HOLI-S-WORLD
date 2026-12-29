@@ -1,27 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
-  BookOpen,
-  Eye,
-  Globe,
-  Maximize2,
   Mic,
-  Minimize2,
   OctagonX,
   Orbit,
   Pin,
-  Plug,
   RotateCcw,
   Settings,
   Sparkles,
-  Terminal,
-  Workflow,
 } from "lucide-react";
 import { api, wsUrl } from "./lib/api";
 import { copy, type Lang } from "./lib/i18n";
 import { Badge, riskTone } from "./components/Badge";
+import { getHologramMeta, type HologramState } from "./components/HoliHologram";
+import { PrismHomeView } from "./views/PrismHomeView";
 import { LiveView } from "./views/LiveView";
+import { DesignPreviewsView } from "./views/DesignPreviewsView";
 import { StudioView } from "./views/StudioView";
 import { GroundingView } from "./views/GroundingView";
 import { WorkflowsView } from "./views/WorkflowsView";
@@ -39,14 +33,45 @@ import type {
   SystemStatus,
 } from "./types/holi";
 
-type TabId = "live" | "studio" | "grounding" | "workflows" | "code" | "browser" | "memory" | "mcp" | "settings";
+type TabId =
+  | "voice"
+  | "studio"
+  | "grounding"
+  | "workflows"
+  | "code"
+  | "browser"
+  | "memory"
+  | "mcp"
+  | "settings"
+  | "previews";
+
+export type GlassVariant = "aurora" | "crystal" | "mercury" | "prism_sync";
+
+const GLASS_VARIATIONS: Array<{ id: GlassVariant; labelHi: string; labelEn: string; swatch: string }> = [
+  { id: "aurora", labelHi: "ऑरोरा ग्लास", labelEn: "Aurora Glass", swatch: "linear-gradient(135deg,#0D9488,#E97817)" },
+  { id: "crystal", labelHi: "क्रिस्टल मिस्ट", labelEn: "Crystal Mist", swatch: "linear-gradient(135deg,#E0F2FE,#FBCFE8)" },
+  { id: "mercury", labelHi: "मर्करी डार्क", labelEn: "Obsidian Mercury", swatch: "linear-gradient(135deg,#94A3B8,#1E293B)" },
+  { id: "prism_sync", labelHi: "प्रिज्म सिंक", labelEn: "Prism Sync", swatch: "linear-gradient(135deg,#E1306C,#4F46E5,#0D9488)" },
+];
 
 export default function App() {
   const [lang, setLang] = useState<Lang>("en");
-  const [expanded, setExpanded] = useState(false);
+  const [glass, setGlass] = useState<GlassVariant>(() => {
+    try {
+      const saved = localStorage.getItem("holi_glass_variant");
+      if (saved === "aurora" || saved === "crystal" || saved === "mercury" || saved === "prism_sync") {
+        return saved;
+      }
+    } catch {}
+    return "aurora";
+  });
+  const [tab, setTab] = useState<TabId>("voice");
+  const [voiceSubMode, setVoiceSubMode] = useState<"hologram" | "live">("hologram");
   const [pinned, setPinned] = useState(false);
   const [overlayEnabled, setOverlayEnabled] = useState(false);
-  const [tab, setTab] = useState<TabId>("live");
+  const [hologramState, setHologramState] = useState<HologramState>("idle");
+  const [hologramCaption, setHologramCaption] = useState<string>("");
+
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [settings, setSettings] = useState<Record<string, any> | null>(null);
   const [runs, setRuns] = useState<RunState[]>([]);
@@ -62,9 +87,50 @@ export default function App() {
   const [toast, setToast] = useState<string>("");
   const wsRef = useRef<WebSocket | null>(null);
 
+  const isDarkGlass = glass !== "crystal";
+  const defaultBackend: ExecutionBackend = (status?.default_backend as ExecutionBackend) || "local_windows";
+
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 3000);
+    setTimeout(() => setToast(""), 2800);
+  };
+
+  // Apply Liquid Glass variant + Tailwind .dark class
+  useEffect(() => {
+    document.documentElement.setAttribute("data-glass", glass);
+    document.documentElement.classList.toggle("dark", isDarkGlass);
+    try {
+      localStorage.setItem("holi_glass_variant", glass);
+    } catch {}
+  }, [glass, isDarkGlass]);
+
+  // Dynamically sync background liquid light with active hologram color in prism_sync mode
+  useEffect(() => {
+    const meta = getHologramMeta(hologramState);
+    const [r1, g1, b1] = meta.rgb[0];
+    const [r2, g2, b2] = meta.rgb[2];
+    document.documentElement.style.setProperty("--holi-sync-color", `rgba(${r1}, ${g1}, ${b1}, 0.42)`);
+    document.documentElement.style.setProperty("--holi-sync-color-2", `rgba(${r2}, ${g2}, ${b2}, 0.34)`);
+  }, [hologramState]);
+
+  const setHolo = (next: HologramState, caption?: string) => {
+    setHologramState(next);
+    setHologramCaption(caption ?? "");
+    const overlayStateMap: Record<HologramState, string> = {
+      idle: "idle",
+      listening: "listening",
+      thinking: "connecting",
+      vision: "acting",
+      acting: "acting",
+      approval: "speaking",
+      done: "idle",
+      stopped: "idle",
+    };
+    (window as any).holiDesktop?.sendOverlayState?.({
+      state: overlayStateMap[next] || "idle",
+      level: next === "acting" || next === "vision" ? 0.55 : next === "listening" ? 0.35 : 0.08,
+      label: caption || (lang === "hi" ? getHologramMeta(next).labelHi : getHologramMeta(next).labelEn),
+    });
   };
 
   const refreshSettings = async () => {
@@ -72,12 +138,9 @@ export default function App() {
       const [st, cfg] = await Promise.all([api.status(), api.getSettings()]);
       setStatus(st);
       setSettings(cfg);
-      if (st.app_language === "hi" || st.app_language === "en") {
-        setLang(st.app_language);
-      }
-      if (typeof cfg.hologram_overlay_enabled === "boolean") {
-        setOverlayEnabled(cfg.hologram_overlay_enabled);
-      }
+      if (st.app_language === "hi" || st.app_language === "en") setLang(st.app_language);
+      if (typeof cfg.hologram_overlay_enabled === "boolean") setOverlayEnabled(cfg.hologram_overlay_enabled);
+      if (st.is_killed) setHolo("stopped");
     } catch {}
   };
 
@@ -102,6 +165,7 @@ export default function App() {
       if (ov) {
         (window as any).holiDesktop?.setOverlay?.(true);
       }
+      if (st.is_killed) setHolo("stopped");
       setRuns(rList);
       if (rList.length > 0 && !activeRun) setActiveRun(rList[0]);
       setWorkflows(wList);
@@ -125,32 +189,43 @@ export default function App() {
             const run = msg.payload as RunState;
             setActiveRun(run);
             setRuns((prev) => [run, ...prev.filter((x) => x.id !== run.id)].slice(0, 40));
-            if (run.pending_approval) setPendingApproval(run.pending_approval);
+            if (run.pending_approval) {
+              setPendingApproval(run.pending_approval);
+              setHolo("approval", run.pending_approval.summary);
+            } else if (run.status === "completed") {
+              setHolo("done", run.final_summary || undefined);
+            } else if (run.status === "stopped") {
+              setHolo("stopped");
+            }
           } else if (msg.type === "screen_update") {
             setParsedScreen(msg.payload as ParsedScreen);
           } else if (msg.type === "approval_required") {
-            setPendingApproval(msg.payload as ApprovalRequest);
+            const req = msg.payload as ApprovalRequest;
+            setPendingApproval(req);
+            setHolo("approval", req.summary);
           } else if (msg.type === "emergency_stop") {
             setPendingApproval(null);
+            setHolo("stopped");
             refreshSettings();
-            showToast("STOP!");
+            showToast(lang === "hi" ? "रोक दिया गया!" : "Emergency stop engaged");
           }
         } catch {}
       };
       ws.onclose = () => setTimeout(connect, 2500);
     };
     connect();
-    return () => wsRef.current?.close();
+    const unsubVoice = (window as any).holiDesktop?.onToggleVoice?.(() => {
+      setTab("voice");
+      setVoiceSubMode("live");
+    });
+    return () => {
+      unsubVoice?.();
+      wsRef.current?.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const t = copy[lang];
-
-  const handleToggleExpand = async () => {
-    const next = !expanded;
-    setExpanded(next);
-    await (window as any).holiDesktop?.setWindowMode?.(next ? "expanded" : "compact");
-  };
 
   const handleTogglePin = async () => {
     const res = await (window as any).holiDesktop?.togglePin?.();
@@ -175,36 +250,34 @@ export default function App() {
       // Strictly changes UI language ONLY — never modifies providers.live_language
       const updated = await api.updateSettings({ app_language: nextLang });
       setSettings(updated);
-      const st = await api.status();
-      setStatus(st);
+      setStatus(await api.status());
     } catch {}
   };
 
   const handleSaveSettings = async (patch: Record<string, any>) => {
     const updated = await api.updateSettings(patch);
     setSettings(updated);
-    if (patch.app_language === "hi" || patch.app_language === "en") {
-      setLang(patch.app_language);
-    }
+    if (patch.app_language === "hi" || patch.app_language === "en") setLang(patch.app_language);
     if (typeof patch.hologram_overlay_enabled === "boolean") {
       setOverlayEnabled(patch.hologram_overlay_enabled);
       try {
         await (window as any).holiDesktop?.setOverlay?.(patch.hologram_overlay_enabled);
       } catch {}
     }
-    const st = await api.status();
-    setStatus(st);
+    setStatus(await api.status());
     return updated;
   };
 
   const handleKill = async () => {
     await api.killAll();
+    setHolo("stopped");
     refreshSettings();
-    showToast(lang === "hi" ? "रोक दिया गया!" : "Stopped!");
+    showToast(lang === "hi" ? "सभी कार्य रोक दिए गए" : "Stopped all actions");
   };
 
   const handleResetKill = async () => {
     await api.resetKill();
+    setHolo("idle");
     refreshSettings();
   };
 
@@ -212,220 +285,298 @@ export default function App() {
     if (!pendingApproval) return;
     await api.decideApproval(pendingApproval.id, decision, remember);
     setPendingApproval(null);
+    setHolo(decision === "approved" ? "acting" : "idle");
   };
 
-  const navItems: Array<{ id: TabId; label: string; icon: React.FC<{ className?: string }> }> = [
-    { id: "live", label: t.nav.live, icon: Mic },
-    { id: "studio", label: t.nav.studio, icon: Sparkles },
-    { id: "grounding", label: t.nav.grounding, icon: Eye },
-    { id: "workflows", label: t.nav.workflows, icon: Workflow },
-    { id: "code", label: t.nav.code, icon: Terminal },
-    { id: "browser", label: t.nav.browser, icon: Globe },
-    { id: "memory", label: t.nav.memory, icon: BookOpen },
-    { id: "mcp", label: t.nav.mcp, icon: Plug },
-    { id: "settings", label: t.nav.settings, icon: Settings },
+  const primaryNav: Array<{ id: TabId; label: string }> = [
+    { id: "voice", label: lang === "hi" ? "होलोग्राम" : "Voice" },
+    { id: "studio", label: lang === "hi" ? "स्टूडियो" : "Studio" },
+    { id: "grounding", label: lang === "hi" ? "विज़न" : "Vision" },
+    { id: "workflows", label: lang === "hi" ? "वर्कफ़्लो" : "Flows" },
+    { id: "code", label: lang === "hi" ? "कोड" : "Code" },
+    { id: "browser", label: lang === "hi" ? "ब्राउज़र" : "Browser" },
   ];
 
-  /* ---------- DEFAULT COMPACT MODE (Sleek 440×690 Floating Voice Companion) ---------- */
-  if (!expanded) {
-    return (
-      <div className="flex h-screen flex-col overflow-hidden bg-[#0B0D14] text-slate-100">
-        <div className="pointer-events-none fixed inset-0 overflow-hidden">
-          <div className="absolute -left-24 -top-24 h-64 w-64 rounded-full bg-orange-500/12 blur-3xl" />
-          <div className="absolute -right-24 top-10 h-64 w-64 rounded-full bg-pink-500/12 blur-3xl" />
-          <div className="absolute bottom-0 left-1/3 h-64 w-64 rounded-full bg-cyan-500/12 blur-3xl" />
-        </div>
+  const secondaryTabs: Array<{ id: TabId; label: string }> = [
+    { id: "memory", label: lang === "hi" ? "मेमोरी" : "Memory" },
+    { id: "mcp", label: "MCP" },
+    { id: "previews", label: lang === "hi" ? "थीम गैलरी" : "Design Gallery" },
+    { id: "settings", label: lang === "hi" ? "सेटिंग्स" : "Settings" },
+  ];
 
-        {/* Ultra-slim Top Bar */}
-        <header className="relative z-10 flex items-center justify-between border-b border-slate-800/70 bg-[#0E111B]/85 px-4 py-2.5 backdrop-blur-xl">
-          <div className="flex items-center gap-2">
-            {tab === "settings" ? (
-              <button
-                onClick={() => setTab("live")}
-                className="rounded-lg p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
-                title={t.backToVoice}
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-            ) : (
-              <div className="holi-gradient-bg flex h-7 w-7 items-center justify-center rounded-xl text-xs font-black text-white">
-                हो
-              </div>
-            )}
-            <span className="text-sm font-bold">
-              <span className="holi-gradient-text">Holi</span>{" "}
-              <span className="text-[11px] font-normal text-slate-400">v{status?.version ?? "4.0.0"}</span>
-            </span>
-          </div>
+  return (
+    <div className="relative min-h-screen overflow-x-hidden text-[var(--holi-ink)]">
+      {/* Live Atmospheric Optical Mesh Backdrop (shines through every Liquid Glass surface!) */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div
+          className="liquid-blob absolute -left-24 -top-24 h-[520px] w-[520px] rounded-full blur-[110px]"
+          style={{ backgroundColor: "var(--holi-blob-1)" }}
+        />
+        <div
+          className="liquid-blob-delay absolute -right-28 top-12 h-[560px] w-[560px] rounded-full blur-[120px]"
+          style={{ backgroundColor: "var(--holi-blob-2)" }}
+        />
+        <div
+          className="liquid-blob absolute bottom-[-160px] left-1/3 h-[540px] w-[540px] rounded-full blur-[120px]"
+          style={{ backgroundColor: "var(--holi-blob-3)" }}
+        />
+      </div>
 
-          <div className="flex items-center gap-1">
+      {/* Floating Liquid Glass Top Header */}
+      <header className="sticky top-0 z-30 px-4 pt-3 sm:px-6">
+        <div className="liquid-glass mx-auto flex max-w-[1440px] items-center justify-between gap-4 rounded-2xl px-5 py-3">
+          {/* Brand */}
+          <button
+            type="button"
+            onClick={() => setTab("voice")}
+            className="flex shrink-0 items-baseline gap-2 whitespace-nowrap text-left focus-visible:outline-none"
+          >
+            <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
+            <span className="text-sm opacity-65">होली</span>
+            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.1.0"}</span>
+          </button>
+
+          {/* Navigation */}
+          <nav
+            className="hidden items-center gap-1 rounded-xl p-1 md:flex"
+            style={{ background: "var(--holi-surface-soft)" }}
+          >
+            {primaryNav.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-sm transition ${
+                    active
+                      ? isDarkGlass
+                        ? "bg-white/15 font-semibold text-white shadow-sm"
+                        : "bg-white/85 font-semibold text-slate-900 shadow-sm"
+                      : "opacity-75 hover:opacity-100"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Controls */}
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
+              type="button"
               onClick={() => handleToggleOverlay()}
-              title={t.overlayBtn}
-              className={`rounded-lg p-1.5 transition ${
-                overlayEnabled ? "bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/40" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                overlayEnabled
+                  ? "border-violet-400/60 bg-violet-500/25 text-violet-200"
+                  : "liquid-glass-subtle hover:opacity-90"
               }`}
+              title={t.overlayBtn}
+              aria-label={t.overlayBtn}
             >
-              <Orbit className="h-3.5 w-3.5" />
+              <Orbit className="h-4 w-4" />
             </button>
             <button
+              type="button"
               onClick={handleTogglePin}
-              title={pinned ? t.unpin : t.pinOnTop}
-              className={`rounded-lg p-1.5 transition ${
-                pinned ? "bg-pink-500/20 text-pink-300" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                pinned
+                  ? "border-pink-400/60 bg-pink-500/25 text-pink-200"
+                  : "liquid-glass-subtle hover:opacity-90"
               }`}
+              title={pinned ? t.unpin : t.pinOnTop}
+              aria-label={pinned ? t.unpin : t.pinOnTop}
             >
               <Pin className="h-3.5 w-3.5" />
             </button>
             <button
-              onClick={() => setTab(tab === "settings" ? "live" : "settings")}
-              title={t.settingsTitle}
-              className={`rounded-lg p-1.5 transition ${
-                tab === "settings" ? "bg-cyan-500/20 text-cyan-200" : "text-slate-400 hover:bg-slate-800 hover:text-white"
-              }`}
+              type="button"
+              onClick={() => handleLangChange(lang === "hi" ? "en" : "hi")}
+              className="liquid-glass-subtle whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition hover:opacity-90"
+              title="Switch UI language (AI voice stays multilingual)"
             >
-              <Settings className="h-3.5 w-3.5" />
+              {lang === "hi" ? "EN" : "हि"}
             </button>
             <button
-              onClick={handleToggleExpand}
-              title={t.expandStudio}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              type="button"
+              onClick={() => setTab(tab === "settings" ? "voice" : "settings")}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                tab === "settings"
+                  ? "border-white/40 bg-white/25"
+                  : "liquid-glass-subtle hover:opacity-90"
+              }`}
+              title={t.settingsTitle}
+              aria-label="Settings"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Settings className="h-4 w-4" />
             </button>
             {status?.is_killed ? (
               <button
+                type="button"
                 onClick={handleResetKill}
-                title={t.resetSafety}
-                className="ml-1 rounded-lg bg-emerald-500/20 p-1.5 text-emerald-300"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
+                {lang === "hi" ? "रीसेट" : "Reset"}
               </button>
             ) : (
               <button
+                type="button"
                 onClick={handleKill}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white shadow-lg shadow-red-600/20 transition hover:bg-red-700"
                 title={`${t.emergencyStop} (Alt+Shift+Q)`}
-                className="ml-1 rounded-lg bg-rose-600 p-1.5 text-white hover:bg-rose-500"
               >
                 <OctagonX className="h-3.5 w-3.5" />
+                {lang === "hi" ? "रोकें" : "Stop"}
               </button>
             )}
           </div>
-        </header>
+        </div>
 
-        {/* Compact Body: Voice Home OR Clean Settings */}
-        <main className="relative z-10 flex-1 overflow-y-auto p-4">
-          {tab === "settings" ? (
-            <SettingsView
-              compact
-              lang={lang}
-              onLangChange={handleLangChange}
-              overlayEnabled={overlayEnabled}
-              onToggleOverlay={handleToggleOverlay}
-              settings={settings}
-              onSave={handleSaveSettings}
-              onTest={(payload) => api.testConnection(payload)}
-            />
+        {/* Mobile Nav */}
+        <div className="mx-auto mt-2 flex max-w-[1440px] items-center gap-2 overflow-x-auto pb-1 md:hidden">
+          {primaryNav.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`liquid-glass-subtle shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs ${
+                tab === item.id ? "font-semibold ring-1 ring-white/40" : "opacity-75"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* Instant 4-Variation Liquid Glass Switcher Strip */}
+      <div className="relative z-20 mx-auto mt-3 flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2">
+          {tab === "voice" ? (
+            <div className="liquid-glass inline-flex items-center gap-1 rounded-xl p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setVoiceSubMode("hologram")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
+                  voiceSubMode === "hologram"
+                    ? isDarkGlass
+                      ? "bg-white/20 text-white shadow-sm"
+                      : "bg-white/90 text-slate-900 shadow-sm"
+                    : "opacity-75 hover:opacity-100"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {lang === "hi" ? "होलोग्राम हब" : "Hologram Hub"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVoiceSubMode("live")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
+                  voiceSubMode === "live"
+                    ? isDarkGlass
+                      ? "bg-teal-500/30 text-teal-100 shadow-sm ring-1 ring-teal-400/40"
+                      : "bg-white/90 text-teal-800 shadow-sm"
+                    : "opacity-75 hover:opacity-100"
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5" />
+                {lang === "hi" ? "Gemini लाइव कॉल" : "Gemini Live Call"}
+              </button>
+            </div>
           ) : (
+            <span className="text-xs opacity-75">
+              {lang === "hi"
+                ? "लिक्विड ग्लास वेरिएशन चुनें (पूरे सिस्टम पर तुरंत लाइव बदलेगा):"
+                : "Choose a Liquid Glass variation (switches the entire UI live):"}
+            </span>
+          )}
+        </div>
+
+        <div className="liquid-glass inline-flex flex-wrap items-center gap-1 rounded-xl p-1">
+          {GLASS_VARIATIONS.map((v) => {
+            const active = glass === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => setGlass(v.id)}
+                className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? isDarkGlass
+                      ? "bg-white/20 text-white shadow-sm"
+                      : "bg-white/90 text-slate-900 shadow-sm"
+                    : "opacity-75 hover:opacity-100"
+                }`}
+              >
+                <span
+                  className="h-3 w-3 rounded-full border border-white/50"
+                  style={{ background: v.swatch }}
+                />
+                <span>{lang === "hi" ? v.labelHi : v.labelEn}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <main className="relative z-10 mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
+        {tab === "voice" && voiceSubMode === "hologram" && (
+          <PrismHomeView
+            lang={lang}
+            hologramState={hologramState}
+            hologramCaption={hologramCaption}
+            onChangeState={setHolo}
+            activeRun={activeRun}
+            parsedScreen={parsedScreen}
+            onSendCommand={(text) => api.liveCommand({ text, backend: defaultBackend })}
+            onRunGoal={async (goal) => {
+              const run = await api.createRun({
+                goal,
+                mode: "auto",
+                router_policy: "hybrid",
+                backend: defaultBackend,
+              });
+              setActiveRun(run);
+              setRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)].slice(0, 40));
+            }}
+            onScanScreen={async () => {
+              setParsedScreen(
+                await api.parseScreen({
+                  prefer_synthetic: defaultBackend === "dry_run_sandbox",
+                  include_uia: true,
+                })
+              );
+            }}
+            onOpenStudio={() => setTab("studio")}
+          />
+        )}
+
+        {tab === "voice" && voiceSubMode === "live" && (
+          <div className="holi-dark-island liquid-glass mx-auto max-w-2xl rounded-3xl p-5">
             <LiveView
-              compact
+              compact={false}
               lang={lang}
               onOpenSettings={() => setTab("settings")}
               onConfigChanged={refreshSettings}
             />
-          )}
-        </main>
-
-        {toast && (
-          <div className="fixed bottom-3 right-3 z-50 rounded-lg border border-pink-500/40 bg-[#171C2B] px-3 py-1.5 text-[11px] font-medium text-white shadow-xl">
-            {toast}
           </div>
         )}
-      </div>
-    );
-  }
 
-  /* ---------- EXPANDED FULL STUDIO MODE (On Demand Only) ---------- */
-  return (
-    <div className="flex h-screen overflow-hidden bg-[#0B0D14] text-slate-100">
-      <aside className="flex w-60 shrink-0 flex-col border-r border-slate-800/80 bg-[#0E111B]/95 px-3 py-4">
-        <div className="mb-4 flex items-center justify-between px-2">
-          <div className="flex items-center gap-2">
-            <div className="holi-gradient-bg flex h-8 w-8 items-center justify-center rounded-xl text-sm font-black text-white">
-              हो
-            </div>
-            <div className="text-base font-bold">
-              <span className="holi-gradient-text">Holi</span>
-            </div>
-          </div>
-          <button
-            onClick={handleToggleExpand}
-            title={t.miniMode}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
-            <Minimize2 className="h-4 w-4" />
-          </button>
-        </div>
-
-        <nav className="flex-1 space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
-                  active ? "bg-pink-500/20 text-white ring-1 ring-pink-500/40" : "text-slate-400 hover:bg-slate-800/60"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-slate-800/80 bg-[#0E111B]/80 px-5 py-2.5">
-          <div className="flex items-center gap-2">
-            <Badge tone="emerald">v{status?.version ?? "4.0.0"}</Badge>
-            <Badge tone="cyan">Alt+Space • Ctrl+Shift+Space</Badge>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => handleToggleOverlay()}
-              title={t.overlayBtn}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition ${
-                overlayEnabled
-                  ? "border-violet-500/50 bg-violet-500/20 text-violet-200"
-                  : "border-slate-700 text-slate-300 hover:bg-slate-800"
-              }`}
-            >
-              <Orbit className="h-3.5 w-3.5" /> {t.overlayBtn}
-            </button>
-            <button onClick={handleToggleExpand} className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800">
-              {t.miniMode}
-            </button>
-            <button onClick={handleKill} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1 text-xs font-bold text-white">
-              <OctagonX className="h-3.5 w-3.5" /> {t.emergencyStop}
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1 overflow-y-auto p-5">
-          {tab === "live" && (
-            <LiveView compact={false} lang={lang} onOpenSettings={() => setTab("settings")} onConfigChanged={refreshSettings} />
-          )}
-          {tab === "studio" && (
+        {tab === "studio" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
             <StudioView
               lang={lang}
               activeRun={activeRun}
               recentRuns={runs}
               parsedScreen={parsedScreen}
               onStartRun={async (goal, mode, policy: RouterPolicy, backend: ExecutionBackend) => {
-                setActiveRun(await api.createRun({ goal, mode, router_policy: policy, backend }));
+                setHolo("thinking", `Planning: ${goal}`);
+                const run = await api.createRun({ goal, mode, router_policy: policy, backend });
+                setActiveRun(run);
+                setHolo("done", run.final_summary || undefined);
               }}
               onSelectRun={setActiveRun}
               onPauseResume={async (run) => {
@@ -437,25 +588,39 @@ export default function App() {
                 showToast(`Compiled "${wf.name}"`);
               }}
               onRefreshScreen={async () => {
+                setHolo("vision");
                 setParsedScreen(await api.parseScreen({ prefer_synthetic: true, include_uia: true }));
+                setHolo("done");
               }}
             />
-          )}
-          {tab === "grounding" && (
+          </div>
+        )}
+
+        {tab === "grounding" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
             <GroundingView
               parsedScreen={parsedScreen}
               windows={windows}
-              onParse={async (ps, iu) => setParsedScreen(await api.parseScreen({ prefer_synthetic: ps, include_uia: iu }))}
+              onParse={async (ps, iu) => {
+                setHolo("vision");
+                setParsedScreen(await api.parseScreen({ prefer_synthetic: ps, include_uia: iu }));
+                setHolo("done");
+              }}
             />
-          )}
-          {tab === "workflows" && (
+          </div>
+        )}
+
+        {tab === "workflows" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
             <WorkflowsView
               workflows={workflows}
               receipts={receipts}
               evals={evals}
               onReplay={async (wfId, b) => {
+                setHolo("acting");
                 const res = await api.replayWorkflow(wfId, { backend: b });
                 api.listReceipts().then(setReceipts).catch(() => {});
+                setHolo("done");
                 return res;
               }}
               onDelete={async (wfId) => {
@@ -467,10 +632,23 @@ export default function App() {
                 setEvals((p) => [res, ...p]);
               }}
             />
-          )}
-          {tab === "code" && <CodeView onExec={(c, s, b) => api.execCode({ command: c, shell: s, backend: b })} />}
-          {tab === "browser" && <BrowserView onInspect={(u, b) => api.inspectBrowser({ url: u, backend: b })} />}
-          {tab === "memory" && (
+          </div>
+        )}
+
+        {tab === "code" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <CodeView onExec={(c, s, b) => api.execCode({ command: c, shell: s, backend: b })} />
+          </div>
+        )}
+
+        {tab === "browser" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <BrowserView onInspect={(u, b) => api.inspectBrowser({ url: u, backend: b })} />
+          </div>
+        )}
+
+        {tab === "memory" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
             <MemoryView
               memories={memories}
               onAdd={async (p) => {
@@ -478,9 +656,17 @@ export default function App() {
                 setMemories((m) => [entry, ...m]);
               }}
             />
-          )}
-          {tab === "mcp" && <McpView manifest={mcpManifest} />}
-          {tab === "settings" && (
+          </div>
+        )}
+
+        {tab === "mcp" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <McpView manifest={mcpManifest} />
+          </div>
+        )}
+
+        {tab === "settings" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
             <SettingsView
               lang={lang}
               onLangChange={handleLangChange}
@@ -490,36 +676,78 @@ export default function App() {
               onSave={handleSaveSettings}
               onTest={(payload) => api.testConnection(payload)}
             />
-          )}
-        </main>
-      </div>
+          </div>
+        )}
 
+        {tab === "previews" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <DesignPreviewsView lang={lang} />
+          </div>
+        )}
+      </main>
+
+      {/* Floating Glass Footer */}
+      <footer className="relative z-10 mx-auto max-w-[1440px] px-4 pb-5 pt-1 sm:px-6">
+        <div className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3 text-xs opacity-90">
+          <span>
+            Holi v{status?.version ?? "4.1.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
+          </span>
+          <div className="flex flex-wrap items-center gap-5">
+            {secondaryTabs.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`transition hover:opacity-100 ${tab === item.id ? "font-semibold opacity-100" : "opacity-70"}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </footer>
+
+      {/* Approval Modal */}
       {pendingApproval && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-orange-500/40 bg-[#121622] p-5 shadow-2xl">
-            <div className="flex items-center gap-2 text-orange-300">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-md">
+          <div className="liquid-glass w-full max-w-md rounded-2xl p-5 shadow-2xl">
+            <div className="flex items-center gap-2 text-amber-400">
               <AlertTriangle className="h-5 w-5" />
               <h3 className="text-base font-bold">{t.safetyModalTitle}</h3>
             </div>
-            <p className="mt-2 text-sm text-slate-200">{pendingApproval.summary}</p>
+            <p className="mt-2 text-sm opacity-90">{pendingApproval.summary}</p>
             <div className="mt-2 flex gap-2">
               <Badge tone={riskTone(pendingApproval.risk_level)}>Risk: {pendingApproval.risk_level.toUpperCase()}</Badge>
             </div>
             <div className="mt-4 flex justify-end gap-2">
-              <button onClick={() => handleApproval("denied")} className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-200">
+              <button
+                onClick={() => handleApproval("denied")}
+                className="liquid-glass-subtle rounded-lg px-3 py-2 text-xs"
+              >
                 {t.deny}
               </button>
-              <button onClick={() => handleApproval("approved", true)} className="rounded-xl bg-cyan-600/30 px-3 py-2 text-xs text-cyan-200">
+              <button
+                onClick={() => handleApproval("approved", true)}
+                className="rounded-lg bg-teal-600/25 px-3 py-2 text-xs font-medium text-teal-200"
+              >
                 {t.approveRemember}
               </button>
-              <button onClick={() => handleApproval("approved", false)} className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white">
+              <button
+                onClick={() => handleApproval("approved", false)}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white"
+              >
                 {t.approveOnce}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {toast && (
+        <div className="liquid-glass fixed bottom-5 right-5 z-50 rounded-xl px-4 py-2.5 text-xs font-medium shadow-2xl">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
-

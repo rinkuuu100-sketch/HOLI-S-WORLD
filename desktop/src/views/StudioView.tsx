@@ -328,7 +328,7 @@ export function StudioView({
             {parsedScreen?.annotated_image_b64 ? (
               <div className="space-y-2">
                 <img
-                  src={`data:image/png;base64,${parsedScreen.annotated_image_b64}`}
+                  src={`data:${parsedScreen.annotated_image_b64.startsWith("PHN2Zy") ? "image/svg+xml" : "image/png"};base64,${parsedScreen.annotated_image_b64}`}
                   alt="OmniParser Set-of-Mark Preview"
                   className="w-full rounded-xl border border-slate-700/70"
                 />
