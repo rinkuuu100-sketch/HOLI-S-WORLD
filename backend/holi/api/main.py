@@ -23,6 +23,7 @@ from holi.control.desktop_driver import DesktopDriver
 from holi.control.sandbox import ExecutionSandboxManager
 from holi.core.config import ConfigStore
 from holi.core.events import EventBus
+from holi.core.issue_log import IssueTaskLogStore
 from holi.core.llm import UnifiedLLMClient
 from holi.core.models import ExecutionBackend, MemoryEntry, RouterPolicy
 from holi.core.safety import SafetyGate, classify_action_risk
@@ -159,7 +160,14 @@ class HoliAppContext:
             model_name=cfg.wake_word_model,
             custom_onnx_path=cfg.custom_wake_word_path,
         )
-        self.pc_executor = LivePCActionExecutor(self.driver, self.code_runner, self.safety_gate, parser=self.parser)
+        self.issue_log = IssueTaskLogStore(data_dir=self.config_store.data_dir)
+        self.pc_executor = LivePCActionExecutor(
+            self.driver,
+            self.code_runner,
+            self.safety_gate,
+            parser=self.parser,
+            issue_log=self.issue_log,
+        )
         self.live_bridge = LiveVoiceBridge(
             self.pc_executor,
             vad=self.vad,
@@ -240,6 +248,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 "memories": len(ctx.storage.list_memories()),
                 "receipts": len(ctx.storage.list_receipts(limit=200)),
                 "evals": len(ctx.storage.list_evals()),
+                "issue_log_open": ctx.issue_log.stats()["open"],
             },
             "sources_synthesized": 14,
         }
@@ -712,6 +721,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             )
         except Exception as exc:
             try:
+                ctx.issue_log.record_entry(
+                    title="Live voice WebSocket error",
+                    details=str(exc)[:1000],
+                    kind="issue",
+                    severity="high",
+                    source="auto_live_session",
+                    context={"endpoint": "/api/live/ws", "model": model},
+                )
+            except Exception:
+                pass
+            try:
                 await websocket.send_json(
                     {"type": "error", "code": "backend_error", "message": f"Backend error: {str(exc)[:220]}"}
                 )
@@ -721,6 +741,59 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await websocket.close(code=1011)
             except Exception:
                 pass
+
+    # Automated Issue & Task Log (auto-captured UI/command errors + voice/manual upgrades)
+    @app.get("/api/issue-log")
+    async def list_issue_log(kind: str = "", status: str = "", limit: int = 200) -> dict[str, Any]:
+        return {
+            "entries": ctx.issue_log.list_entries(kind=kind, status=status, limit=max(1, min(500, limit))),
+            "stats": ctx.issue_log.stats(),
+        }
+
+    @app.get("/api/issue-log/export")
+    async def export_issue_log(status: str = "") -> dict[str, Any]:
+        return {
+            "markdown": ctx.issue_log.export_markdown(status=status),
+            "stats": ctx.issue_log.stats(),
+        }
+
+    @app.post("/api/issue-log")
+    async def add_issue_log(body: dict[str, Any]) -> dict[str, Any]:
+        title = str(body.get("title", "")).strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="title is required")
+        entry = ctx.issue_log.record_entry(
+            title=title,
+            details=str(body.get("details", "")),
+            kind=str(body.get("kind", "upgrade")),
+            severity=str(body.get("severity", "medium")),
+            source=str(body.get("source", "manual")),
+            context=body.get("context") if isinstance(body.get("context"), dict) else None,
+        )
+        return {"ok": True, "entry": entry, "stats": ctx.issue_log.stats()}
+
+    @app.patch("/api/issue-log/{entry_id}")
+    async def patch_issue_log(entry_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        updated = ctx.issue_log.update_status(
+            entry_id=entry_id,
+            status=str(body.get("status", "open")),
+            note=str(body.get("note", "")),
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Log entry not found or invalid status: {entry_id}")
+        return {"ok": True, "entry": updated, "stats": ctx.issue_log.stats()}
+
+    @app.delete("/api/issue-log/{entry_id}")
+    async def delete_issue_log_entry(entry_id: str) -> dict[str, Any]:
+        removed = ctx.issue_log.delete_entry(entry_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Log entry not found: {entry_id}")
+        return {"ok": True, "stats": ctx.issue_log.stats()}
+
+    @app.delete("/api/issue-log")
+    async def clear_issue_log(resolved_only: int = 1) -> dict[str, Any]:
+        removed = ctx.issue_log.clear_entries(resolved_only=bool(resolved_only))
+        return {"ok": True, "removed": removed, "stats": ctx.issue_log.stats()}
 
 
     # WebSocket Event Stream

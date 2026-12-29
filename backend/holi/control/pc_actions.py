@@ -550,6 +550,32 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "log_issue_or_request",
+        "description": "Record a user-dictated bug report, UI issue, system upgrade idea, or new feature request into Holi's centralized Issue & Task Log for batch review.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short 4-12 word summary of the issue, upgrade, or request"},
+                "details": {"type": "string", "description": "Full user request, reproduction steps, or context"},
+                "kind": {"type": "string", "enum": ["upgrade", "feature_request", "issue", "ui_error", "command_failure"]},
+                "severity": {"type": "string", "enum": ["low", "medium", "high"]},
+            },
+            "required": ["title"],
+        },
+    },
+    {
+        "name": "list_issue_log",
+        "description": "Read entries and open counts from Holi's centralized Issue & Task Log.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["all", "open", "reviewing", "resolved", "dismissed"]},
+                "kind": {"type": "string", "enum": ["all", "ui_error", "command_failure", "issue", "upgrade", "feature_request"]},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
 ]
 
 
@@ -562,15 +588,47 @@ class LivePCActionExecutor:
         code_runner: CodeRunner,
         safety_gate: SafetyGate,
         parser: Any | None = None,
+        issue_log: Any | None = None,
     ) -> None:
         self.driver = driver
         self.code_runner = code_runner
         self.safety_gate = safety_gate
         self.parser = parser
+        self.issue_log = issue_log
         self._last_elements: list[Any] = []
         self._last_clipboard_sim = "https://example.com"
         if _IS_WIN:
             enable_windows_dpi_awareness()
+
+    def _auto_log_failure(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        result: dict[str, Any],
+    ) -> None:
+        if self.issue_log is None or tool_name in ("log_issue_or_request", "list_issue_log"):
+            return
+        if result.get("ok", True) or result.get("blocked", False):
+            return
+        err = str(result.get("error") or result.get("message") or "Command failed").strip()
+        is_ui = tool_name in ("inspect_screen_elements", "click_element", "click_screen", "focus_window") or "ui element" in err.lower() or "uia" in err.lower()
+        kind = "ui_error" if is_ui else "command_failure"
+        label_part = str(args.get("label") or args.get("query") or args.get("window_title") or args.get("app_name") or "").strip()
+        title = f"{tool_name} failed" + (f" ({label_part[:42]})" if label_part else "")
+        ctx: dict[str, Any] = {"tool": tool_name, "args": {k: str(v)[:120] for k, v in (args or {}).items()}}
+        if isinstance(result.get("diagnostics"), dict):
+            ctx.update(result["diagnostics"])
+        try:
+            self.issue_log.record_entry(
+                title=title,
+                details=err,
+                kind=kind,
+                severity="medium" if is_ui else "high",
+                source="auto_pc_tool",
+                context=ctx,
+            )
+        except Exception:
+            pass
 
     async def execute_tool(
         self,
@@ -582,9 +640,54 @@ class LivePCActionExecutor:
         if self.safety_gate.is_killed():
             return {"ok": False, "tool": name, "error": "Emergency STOP is active. Reset safety first."}
 
+        res = await self._execute_tool_inner(name, args, backend)
+        self._auto_log_failure(name, args, res)
+        return res
+
+    async def _execute_tool_inner(
+        self,
+        name: str,
+        args: dict[str, Any],
+        backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS,
+    ) -> dict[str, Any]:
         is_sandbox = backend == ExecutionBackend.DRY_RUN_SANDBOX
 
         try:
+            if name == "log_issue_or_request":
+                if self.issue_log is None:
+                    return {"ok": False, "tool": name, "error": "Issue & Task Log store is not attached"}
+                entry = self.issue_log.record_entry(
+                    title=str(args.get("title", "")).strip(),
+                    details=str(args.get("details", "")).strip(),
+                    kind=str(args.get("kind", "upgrade")).strip().lower(),
+                    severity=str(args.get("severity", "medium")).strip().lower(),
+                    source="voice",
+                    context={"dictated_via": "live_voice"},
+                )
+                return {
+                    "ok": True,
+                    "tool": name,
+                    "entry": entry,
+                    "message": f"Logged {entry['id']} ({entry['kind']}): {entry['title']}",
+                }
+
+            if name == "list_issue_log":
+                if self.issue_log is None:
+                    return {"ok": False, "tool": name, "error": "Issue & Task Log store is not attached"}
+                items = self.issue_log.list_entries(
+                    kind=str(args.get("kind", "all")),
+                    status=str(args.get("status", "open")),
+                    limit=max(1, min(30, int(args.get("limit", 10)))),
+                )
+                st = self.issue_log.stats()
+                summary = "; ".join(f"[{e['id']}] {e['title']} ({e['kind']})" for e in items[:8])
+                return {
+                    "ok": True,
+                    "tool": name,
+                    "stats": st,
+                    "entries": items,
+                    "message": f"{st['open']} open item(s)." + (f" {summary}" if summary else ""),
+                }
             if name == "open_url":
                 url = str(args.get("url", "")).strip()
                 if not url:

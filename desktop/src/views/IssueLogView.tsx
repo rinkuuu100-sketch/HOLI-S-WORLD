@@ -1,0 +1,501 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle,
+  Bug,
+  CheckCircle2,
+  ClipboardCopy,
+  Download,
+  Mic,
+  MicOff,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Wrench,
+} from "lucide-react";
+import { api, type IssueLogEntry, type IssueLogStats } from "../lib/api";
+import type { Lang } from "../lib/i18n";
+
+interface IssueLogViewProps {
+  lang: Lang;
+  onStatsChange?: (stats: IssueLogStats) => void;
+}
+
+const KIND_META: Record<
+  IssueLogEntry["kind"],
+  { labelEn: string; labelHi: string; cls: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  ui_error: {
+    labelEn: "UI Error",
+    labelHi: "UI त्रुटि",
+    cls: "bg-rose-500/20 text-rose-200 border-rose-400/30",
+    icon: AlertCircle,
+  },
+  command_failure: {
+    labelEn: "Command Fail",
+    labelHi: "कमांड विफल",
+    cls: "bg-amber-500/20 text-amber-200 border-amber-400/30",
+    icon: Bug,
+  },
+  issue: {
+    labelEn: "Bug / Issue",
+    labelHi: "बग / समस्या",
+    cls: "bg-orange-500/20 text-orange-200 border-orange-400/30",
+    icon: Bug,
+  },
+  upgrade: {
+    labelEn: "Upgrade",
+    labelHi: "अपग्रेड",
+    cls: "bg-cyan-500/20 text-cyan-200 border-cyan-400/30",
+    icon: Wrench,
+  },
+  feature_request: {
+    labelEn: "Request",
+    labelHi: "नया फ़ीचर",
+    cls: "bg-violet-500/20 text-violet-200 border-violet-400/30",
+    icon: Sparkles,
+  },
+};
+
+const STATUS_CLS: Record<IssueLogEntry["status"], string> = {
+  open: "bg-sky-500/20 text-sky-200 border-sky-400/30",
+  reviewing: "bg-amber-500/20 text-amber-200 border-amber-400/30",
+  resolved: "bg-emerald-500/20 text-emerald-200 border-emerald-400/30",
+  dismissed: "bg-slate-500/20 text-slate-300 border-slate-400/25",
+};
+
+export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange }) => {
+  const hi = lang === "hi";
+  const [entries, setEntries] = useState<IssueLogEntry[]>([]);
+  const [stats, setStats] = useState<IssueLogStats>({
+    total: 0,
+    open: 0,
+    reviewing: 0,
+    resolved: 0,
+    ui_errors_open: 0,
+    command_failures_open: 0,
+    upgrades_open: 0,
+  });
+  const [filterKind, setFilterKind] = useState<string>("all");
+  const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [loading, setLoading] = useState(false);
+  const [toast, setToast] = useState<string>("");
+
+  // Quick-add / voice dictation form
+  const [newKind, setNewKind] = useState<IssueLogEntry["kind"]>("upgrade");
+  const [newSeverity, setNewSeverity] = useState<IssueLogEntry["severity"]>("medium");
+  const [newTitle, setNewTitle] = useState("");
+  const [newDetails, setNewDetails] = useState("");
+  const [dictating, setDictating] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3200);
+  };
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.listIssueLog({ kind: filterKind, status: filterStatus });
+      setEntries(res.entries || []);
+      if (res.stats) {
+        setStats(res.stats);
+        onStatsChange?.(res.stats);
+      }
+    } catch (err: any) {
+      flash(err?.message || (hi ? "लॉग लोड नहीं हो सका" : "Failed to load issue log"));
+    } finally {
+      setLoading(false);
+    }
+  }, [filterKind, filterStatus, hi, onStatsChange]);
+
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 8000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    try {
+      await api.addIssueLog({
+        title: newTitle.trim(),
+        details: newDetails.trim(),
+        kind: newKind,
+        severity: newSeverity,
+        source: dictating ? "voice" : "manual",
+      });
+      setNewTitle("");
+      setNewDetails("");
+      flash(hi ? "लॉग में जोड़ दिया गया!" : "Added to Issue & Task Log");
+      await refresh();
+    } catch (err: any) {
+      flash(err?.message || "Failed to save entry");
+    }
+  };
+
+  const handleDictate = () => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      flash(hi ? "यहाँ वॉइस डिक्टेशन उपलब्ध नहीं है — सीधे लिखें या लाइव वॉइस में बोलें।" : "Browser SpeechRecognition unavailable — type here or speak in Live Voice.");
+      return;
+    }
+    const rec = new SR();
+    rec.lang = hi ? "hi-IN" : "en-US";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setDictating(true);
+    rec.onresult = (ev: any) => {
+      const txt = ev.results?.[0]?.[0]?.transcript || "";
+      if (txt) {
+        setNewTitle((prev) => (prev ? `${prev} ${txt}` : txt).slice(0, 140));
+        setNewDetails((prev) => (prev ? `${prev}\n${txt}` : txt));
+      }
+      setDictating(false);
+    };
+    rec.onerror = () => setDictating(false);
+    rec.onend = () => setDictating(false);
+    try {
+      rec.start();
+    } catch {
+      setDictating(false);
+    }
+  };
+
+  const handleStatus = async (id: string, status: IssueLogEntry["status"]) => {
+    try {
+      await api.updateIssueLogStatus(id, status);
+      await refresh();
+    } catch (err: any) {
+      flash(err?.message || "Status update failed");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await api.deleteIssueLog(id);
+      await refresh();
+    } catch (err: any) {
+      flash(err?.message || "Delete failed");
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    try {
+      const res = await api.exportIssueLogMarkdown(filterStatus === "all" ? "" : filterStatus);
+      await navigator.clipboard.writeText(res.markdown);
+      flash(hi ? "बैच रिव्यू Markdown कॉपी हो गया!" : "Batch review Markdown copied!");
+    } catch (err: any) {
+      flash(err?.message || "Copy failed");
+    }
+  };
+
+  const handleDownloadMarkdown = async () => {
+    try {
+      const res = await api.exportIssueLogMarkdown(filterStatus === "all" ? "" : filterStatus);
+      const blob = new Blob([res.markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `holi-issue-task-log-${new Date().toISOString().slice(0, 10)}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      flash(hi ? "Markdown फ़ाइल डाउनलोड हो गई!" : "Markdown exported!");
+    } catch (err: any) {
+      flash(err?.message || "Export failed");
+    }
+  };
+
+  const handleClearResolved = async () => {
+    try {
+      const r = await api.clearIssueLog(true);
+      flash(hi ? `${r.removed} पुराने आइटम हटाए गए` : `Cleared ${r.removed} resolved items`);
+      await refresh();
+    } catch (err: any) {
+      flash(err?.message || "Clear failed");
+    }
+  };
+
+  return (
+    <div className="space-y-4 text-slate-100">
+      {/* Header & Summary */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">
+            {hi ? "ऑटोमेटेड इश्यू और टास्क लॉग" : "Automated Issue & Task Log"}
+          </h2>
+          <p className="text-xs text-slate-300/80">
+            {hi
+              ? "UI ट्रैकिंग त्रुटियाँ और विफल कमांड अपने आप यहाँ जुड़ती हैं — अपने नए अपग्रेड भी बोलकर या लिखकर जोड़ें।"
+              : "UI tracking errors & failed commands auto-record here with Windows build/DPI/UIA context. Dictate upgrades & requests for batch review."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopyMarkdown}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium hover:bg-white/15"
+          >
+            <ClipboardCopy className="h-3.5 w-3.5" />
+            {hi ? "कॉपी Markdown" : "Copy Review (.md)"}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadMarkdown}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-100 hover:bg-cyan-500/25"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {hi ? "डाउनलोड" : "Export"}
+          </button>
+          <button
+            type="button"
+            onClick={handleClearResolved}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {hi ? "सुलझे हटाएँ" : "Clear Resolved"}
+          </button>
+          <button
+            type="button"
+            onClick={refresh}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs hover:bg-white/10"
+            title="Refresh"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {toast && (
+        <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs text-cyan-100">
+          {toast}
+        </div>
+      )}
+
+      {/* Stat Cards */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+        {[
+          { label: hi ? "ओपन कुल" : "Open Total", val: stats.open, cls: "text-sky-300" },
+          { label: hi ? "UI त्रुटियाँ" : "UI Errors", val: stats.ui_errors_open, cls: "text-rose-300" },
+          { label: hi ? "विफल कमांड" : "Cmd Failures", val: stats.command_failures_open, cls: "text-amber-300" },
+          { label: hi ? "अपग्रेड / रिक्वेस्ट" : "Upgrades", val: stats.upgrades_open, cls: "text-violet-300" },
+          { label: hi ? "सुलझे हुए" : "Resolved", val: stats.resolved, cls: "text-emerald-300" },
+        ].map((c) => (
+          <div key={c.label} className="rounded-2xl border border-white/10 bg-white/5 px-3.5 py-2.5 backdrop-blur-md">
+            <div className="text-[11px] text-slate-300/75">{c.label}</div>
+            <div className={`text-xl font-bold ${c.cls}`}>{c.val}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Add / Dictate Form */}
+      <form onSubmit={handleAdd} className="space-y-2.5 rounded-2xl border border-white/12 bg-white/5 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(["upgrade", "feature_request", "issue", "ui_error"] as const).map((k) => {
+              const meta = KIND_META[k];
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setNewKind(k)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    newKind === k ? meta.cls : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                  }`}
+                >
+                  {hi ? meta.labelHi : meta.labelEn}
+                </button>
+              );
+            })}
+          </div>
+          <select
+            value={newSeverity}
+            onChange={(e) => setNewSeverity(e.target.value as IssueLogEntry["severity"])}
+            className="rounded-lg border border-white/15 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-200 outline-none"
+          >
+            <option value="low">{hi ? "कम प्राथमिकता" : "Low Priority"}</option>
+            <option value="medium">{hi ? "सामान्य" : "Medium Priority"}</option>
+            <option value="high">{hi ? "उच्च प्राथमिकता" : "High Priority"}</option>
+          </select>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="text"
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder={
+              hi
+                ? "अपना नया अपग्रेड, फ़ीचर या बग लिखें (या माइक दबाकर बोलें)..."
+                : "Describe a system upgrade, feature request, or bug (or click Mic to dictate)..."
+            }
+            className="flex-1 rounded-xl border border-white/15 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400/60"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDictate}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                dictating
+                  ? "border-rose-400/60 bg-rose-500/25 text-rose-100 animate-pulse"
+                  : "border-white/15 bg-white/10 text-slate-100 hover:bg-white/15"
+              }`}
+              title={hi ? "बोलकर जोड़ें" : "Dictate entry"}
+            >
+              {dictating ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+              {dictating ? (hi ? "सुन रही हूँ..." : "Listening...") : hi ? "डिक्टेट" : "Dictate"}
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-500 px-3.5 py-2 text-xs font-semibold text-white shadow hover:opacity-95"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {hi ? "जोड़ें" : "Add"}
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          value={newDetails}
+          onChange={(e) => setNewDetails(e.target.value)}
+          rows={2}
+          placeholder={hi ? "वैकल्पिक संदर्भ / विवरण (ऐप का नाम, स्क्रीन, स्टेप्स)..." : "Optional context / details (app name, screen, reproduction steps)..."}
+          className="w-full resize-none rounded-xl border border-white/10 bg-slate-950/45 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 outline-none focus:border-cyan-400/40"
+        />
+      </form>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {["all", "ui_error", "command_failure", "upgrade", "feature_request", "issue"].map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setFilterKind(k)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                filterKind === k ? "bg-white/20 text-white" : "bg-white/5 text-slate-300/80 hover:bg-white/10"
+              }`}
+            >
+              {k === "all" ? (hi ? "सभी प्रकार" : "All Types") : hi ? KIND_META[k as IssueLogEntry["kind"]].labelHi : KIND_META[k as IssueLogEntry["kind"]].labelEn}
+            </button>
+          ))}
+        </div>
+        <span className="text-white/20">|</span>
+        <div className="flex flex-wrap items-center gap-1">
+          {["all", "open", "reviewing", "resolved"].map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setFilterStatus(s)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition ${
+                filterStatus === s ? "bg-cyan-500/30 text-cyan-100" : "bg-white/5 text-slate-300/80 hover:bg-white/10"
+              }`}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Log List */}
+      <div className="space-y-2">
+        {entries.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/15 bg-white/5 px-6 py-8 text-center text-xs text-slate-300/75">
+            {hi
+              ? "अभी कोई लॉग एंट्री नहीं है। कोई भी UI त्रुटि या विफल कमांड यहाँ अपने आप दिखेगी।"
+              : "No entries yet. UI errors & failed commands auto-appear here, or dictate an upgrade above (or by voice in Live Talk)."}
+          </div>
+        ) : (
+          entries.map((item) => {
+            const meta = KIND_META[item.kind] || KIND_META.issue;
+            const Icon = meta.icon;
+            const expanded = expandedId === item.id;
+            return (
+              <div
+                key={item.id}
+                className="rounded-2xl border border-white/10 bg-white/5 p-3 transition hover:border-white/20"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(expanded ? null : item.id)}
+                    className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                  >
+                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-slate-400">{item.id}</span>
+                        <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${meta.cls}`}>
+                          {hi ? meta.labelHi : meta.labelEn}
+                        </span>
+                        <span className={`rounded-md border px-1.5 py-0.5 text-[10px] capitalize ${STATUS_CLS[item.status]}`}>
+                          {item.status}
+                        </span>
+                        {item.occurrences > 1 && (
+                          <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                            ×{item.occurrences}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-sm font-medium text-white">{item.title}</div>
+                      {item.details && (
+                        <div className={`mt-0.5 text-xs text-slate-300/85 ${expanded ? "" : "line-clamp-2"}`}>
+                          {item.details}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    {item.status !== "resolved" && (
+                      <button
+                        type="button"
+                        onClick={() => handleStatus(item.id, "resolved")}
+                        className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 p-1.5 text-emerald-200 hover:bg-emerald-500/25"
+                        title="Mark Resolved"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <select
+                      value={item.status}
+                      onChange={(e) => handleStatus(item.id, e.target.value as IssueLogEntry["status"])}
+                      className="rounded-lg border border-white/15 bg-slate-900/75 px-2 py-1 text-[10.5px] text-slate-200 outline-none"
+                    >
+                      <option value="open">Open</option>
+                      <option value="reviewing">Reviewing</option>
+                      <option value="resolved">Resolved</option>
+                      <option value="dismissed">Dismissed</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.id)}
+                      className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200"
+                      title="Delete"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {expanded && item.context && Object.keys(item.context).length > 0 && (
+                  <div className="mt-2.5 rounded-xl border border-white/10 bg-slate-950/60 p-2.5 font-mono text-[10.5px] text-slate-300">
+                    <div className="mb-1 text-[10px] font-sans font-semibold uppercase tracking-wide text-slate-400">
+                      Captured Context ({item.source} · {item.created_at})
+                    </div>
+                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
+                      {JSON.stringify(item.context, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};

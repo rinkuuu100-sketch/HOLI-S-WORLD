@@ -158,4 +158,62 @@ export const api = {
   runEval: () => request<import("../types/holi").EvalResult>("/api/eval/run", { method: "POST" }),
 
   mcpTools: () => request<any>("/api/mcp/tools"),
+
+  listIssueLog: (params?: { kind?: string; status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.kind && params.kind !== "all") qs.set("kind", params.kind);
+    if (params?.status && params.status !== "all") qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return request<{ entries: IssueLogEntry[]; stats: IssueLogStats }>(`/api/issue-log${tail}`);
+  },
+  addIssueLog: (payload: {
+    title: string;
+    details?: string;
+    kind?: IssueLogEntry["kind"];
+    severity?: IssueLogEntry["severity"];
+    source?: string;
+    context?: Record<string, any>;
+  }) => request<{ ok: boolean; entry: IssueLogEntry; stats: IssueLogStats }>("/api/issue-log", { method: "POST", body: JSON.stringify(payload) }),
+  updateIssueLogStatus: (id: string, status: IssueLogEntry["status"], note = "") =>
+    request<{ ok: boolean; entry: IssueLogEntry; stats: IssueLogStats }>(`/api/issue-log/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, note }),
+    }),
+  deleteIssueLog: (id: string) =>
+    request<{ ok: boolean; stats: IssueLogStats }>(`/api/issue-log/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  clearIssueLog: (resolvedOnly = true) =>
+    request<{ ok: boolean; removed: number; stats: IssueLogStats }>(
+      `/api/issue-log?resolved_only=${resolvedOnly ? "1" : "0"}`,
+      { method: "DELETE" }
+    ),
+  exportIssueLogMarkdown: (status = "") =>
+    request<{ markdown: string; stats: IssueLogStats }>(
+      `/api/issue-log/export${status ? `?status=${encodeURIComponent(status)}` : ""}`
+    ),
 };
+
+export interface IssueLogEntry {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  kind: "ui_error" | "command_failure" | "issue" | "upgrade" | "feature_request";
+  status: "open" | "reviewing" | "resolved" | "dismissed";
+  severity: "low" | "medium" | "high";
+  source: string;
+  title: string;
+  details: string;
+  occurrences: number;
+  resolution_note?: string;
+  context?: Record<string, any>;
+}
+
+export interface IssueLogStats {
+  total: number;
+  open: number;
+  reviewing: number;
+  resolved: number;
+  ui_errors_open: number;
+  command_failures_open: number;
+  upgrades_open: number;
+}

@@ -17,6 +17,7 @@ import { StudioView } from "./views/StudioView";
 import { GroundingView } from "./views/GroundingView";
 import { WorkflowsView } from "./views/WorkflowsView";
 import { BrowserView, CodeView, McpView, MemoryView, SettingsView } from "./views/ToolsViews";
+import { IssueLogView } from "./views/IssueLogView";
 import type {
   ActionReceipt,
   ApprovalRequest,
@@ -37,6 +38,7 @@ type TabId =
   | "workflows"
   | "code"
   | "browser"
+  | "logs"
   | "memory"
   | "mcp"
   | "settings"
@@ -320,6 +322,7 @@ export default function App() {
     { id: "workflows", label: lang === "hi" ? "वर्कफ़्लो" : "Flows" },
     { id: "code", label: lang === "hi" ? "कोड" : "Code" },
     { id: "browser", label: lang === "hi" ? "ब्राउज़र" : "Browser" },
+    { id: "logs", label: lang === "hi" ? "लॉग" : "Logs" },
   ];
 
   const secondaryTabs: Array<{ id: TabId; label: string }> = [
@@ -357,7 +360,7 @@ export default function App() {
           >
             <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
             <span className="text-sm opacity-65">होली</span>
-            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.5.0"}</span>
+            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.6.0"}</span>
           </button>
 
           <nav
@@ -636,6 +639,12 @@ export default function App() {
           </div>
         )}
 
+        {tab === "logs" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <IssueLogView lang={lang} />
+          </div>
+        )}
+
         {tab === "mcp" && (
           <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
             <McpView manifest={mcpManifest} />
@@ -667,7 +676,7 @@ export default function App() {
       <footer className="relative z-10 mx-auto max-w-[1440px] px-4 pb-5 pt-1 sm:px-6">
         <div className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3 text-xs opacity-90">
           <span>
-            Holi v{status?.version ?? "4.5.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
+            Holi v{status?.version ?? "4.6.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
           </span>
           <div className="flex flex-wrap items-center gap-5">
             {secondaryTabs.map((item) => (

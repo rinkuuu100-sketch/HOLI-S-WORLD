@@ -61,35 +61,33 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.5.0
+      - name: Publish GitHub Release v4.6.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.5.0
-          name: "Holi (होली) v4.5.0 — Draggable Borderless Overlay, User-Only Particles, Expressive Cheeks & WhatsApp UI Fix"
+          tag_name: v4.6.0
+          name: "Holi (होली) v4.6.0 — Automated Issue & Task Log, Draggable Borderless Overlay, Win11 Insider 10.0.29728 Fix"
           body: |
-            ## Holi (होली) v4.5.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.6.0 — Windows 10/11 (64-bit / x64)
 
-            ### New Features & Fixes in v4.5.0:
-            - **Manually Draggable Floating Overlay:** Grab either the avatar or transparent background area to move Holi freely anywhere across your Windows desktop (keeps single-click talk and double-click control bar toggle intact).
-            - **Borderless Full-Window Particles (Zero Square Clipping):** Moved `#particles-canvas` to a fixed full-window layer with generous window margins (`340×420` med, `236×295` sm, `480×560` lg), soft elliptical radial masking, avatar-centered spawning, and per-particle edge fade so glows never slice flat against a box border.
-            - **User-Voice-Only Particle Visualizer (Continuous Inside Overlay):**
-              - Added a self-contained Web Audio `AnalyserNode` (`getUserMedia`) directly inside `overlay.html` with `backgroundThrottling: false` so the visualizer runs continuously even when the main window is minimized or unfocused.
-              - Strictly gated particles to react **exclusively** to the user's microphone voice (`speedMul = 0`, `burstEnergy = 0`, zero twinkle flash whenever Holi is speaking!).
-              - Fixed playback `p.level` leaking into `micLevel` during speech.
-            - **Enhanced Realistic Facial Expressions, Dynamic Cheeks & Lip-Sync:** Strengthened zygomatic cheek lift (with organic left/right asymmetry), deeper buccinator cheek dimpling on `O`/`OO`/`W`, richer nasolabial contour warmth, snappier lip-sync springs (`openHalf`, `jawDrop`, `cheekShift`), and livelier brow/eye engagement.
-            - **WhatsApp Desktop/Web & Windows 11 Insider Preview (`10.0.29728` Experimental Channel) UI Tracking Fix:**
-              - Added thread-local **COM apartment initialization (`CoInitializeEx`)** for worker-thread UIA calls (fixes silent `COMError` / empty UIA trees on Windows 11 Experimental 29xxx builds).
-              - Added **crash-resilient BFS UIA traversal fallback** so a single broken WinUI3/XAML `AutomationPeer` never aborts element scanning, plus **child `Text` extraction** for `ListItem`/`DataItem`/`Button` rows with empty outer names.
-              - Stopped returning fake sandbox controls when real Windows UIA fails — now returns visual SoM regions plus live `diagnostics` (`os_version`, `build`, `dpi_scale`, `uia_strategy`, `uia_error`).
-              - Hardened `SetForegroundWindow` with `IsIconic` restore, `AttachThreadInput`, `BringWindowToTop`, and `VK_MENU` fallback for stricter Windows 11 Insider foreground focus locks.
-              - Added `_is_holi_window()` & `window_title` targeting, expanded control coverage (`ListItem`, `DataItem`, `TreeItem`, `Text`, `Group`, `Custom`, `Image`), raised scan depth to **2000 nodes** / `max_elements=80`, and added `find_best_element()` + `Ctrl+F` hint.
-              - Gracefully handled `ERROR_ACCESS_DENIED` when DPI awareness is already set by Electron/manifest.
+            ### New in v4.6.0:
+            - **Automated Issue & Task Log (`Logs` / `लॉग` Tab):**
+              - Automatically records UI tracking errors, UIA/COM issues, failed PC commands, and unhandled live session errors with full context (`os_version`, `build`, `is_insider_experimental`, `dpi_scale`, `uia_strategy`, `uia_error`, `window_title`, `args`).
+              - Collapses rapid duplicate failures (`×2`, `×3`…) cleanly into one entry.
+              - **Voice Dictation & Quick-Add:** Dictate system upgrades, bugs, or new feature requests directly in **Live Voice** (`log_issue_or_request` / `list_issue_log` tools) or via the **Mic Dictate** button inside the `Logs` tab.
+              - **Centralized Batch Review:** Filter by type/status, expand captured JSON context, update status (`Open`, `Reviewing`, `Resolved`, `Dismissed`), clear resolved items, and one-click **Copy Review (.md)** or **Export `.md`**.
+
+            ### Includes all v4.5.0 Improvements:
+            - **Manually Draggable Floating Overlay** (avatar & background, preserving click-to-talk and double-click controls dock).
+            - **Borderless Full-Window Particles** (fixed canvas, soft elliptical mask, avatar-centered spawn, zero clipping).
+            - **User-Voice-Only Particle Visualizer** (self-contained local mic analyser inside `overlay.html`, `backgroundThrottling: false`, completely still & silent when Holi speaks!).
+            - **Enhanced Realistic Facial Expressions, Dynamic Cheeks & Lip-Sync.**
+            - **WhatsApp Desktop/Web & Windows 11 Insider Preview (`10.0.29728` Experimental Channel) UI Tracking Fixes** (COM apartment init, crash-resilient BFS UIA fallback, child text extraction, hardened `SetForegroundWindow`, chat/contact aliases, no fake sandbox fallback on real Windows).
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.5.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.5.0-x64.exe** — Portable Standalone
+            - **Holi-4.6.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.6.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.5.0-x64.exe
-            desktop/release/Holi-Portable-4.5.0-x64.exe
+            desktop/release/Holi-4.6.0-x64.exe
+            desktop/release/Holi-Portable-4.6.0-x64.exe
           draft: false
           prerelease: false
