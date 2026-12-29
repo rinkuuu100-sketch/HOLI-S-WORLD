@@ -62,6 +62,7 @@ interface Props {
     pace?: number;
     boundaryChar?: number;
     rms?: number;
+    peak?: number;
     micLevel?: number;
     low?: number;
     mid?: number;
@@ -350,29 +351,35 @@ export function PrismHomeView({
       if (b <= a) return 0;
       let sum = 0;
       for (let i = a; i < b; i++) sum += freqBins[i];
-      return Math.min(1, (sum / ((b - a) * 255)) * 1.9);
+      return Math.min(1, (sum / ((b - a) * 255)) * 1.35);
     };
     const tick = (now: number) => {
       if (!playAnalyserRef.current || activeSourcesRef.current.length === 0) {
         stopLipPump(false);
         return;
       }
-      if (now - lipLastSendRef.current >= 32) {
+      if (now - lipLastSendRef.current >= 28) {
         lipLastSendRef.current = now;
         playAnalyserRef.current.getByteFrequencyData(freqBins);
         playAnalyserRef.current.getByteTimeDomainData(timeBins);
         let sq = 0;
+        let maxAbs = 0;
         for (let i = 0; i < timeBins.length; i++) {
           const v = (timeBins[i] - 128) / 128;
           sq += v * v;
+          const av = Math.abs(v);
+          if (av > maxAbs) maxAbs = av;
         }
-        const rms = Math.min(1, Math.sqrt(sq / timeBins.length) * 4.2);
+        const rawRms = Math.sqrt(sq / timeBins.length);
+        // Un-clipped dynamic curve: silence -> 0, whisper ~0.12, normal ~0.42-0.58, shout -> 0.90-1.0
+        const rms = rawRms <= 0.008 ? 0 : Math.min(1, Math.pow((rawRms - 0.008) / 0.34, 0.88));
+        const peak = maxAbs <= 0.02 ? 0 : Math.min(1, Math.pow((maxAbs - 0.02) / 0.82, 0.92));
         // 24 kHz / 256 FFT = 93.75 Hz per bin
         const low = avgRange(1, 5);   // ~120–470 Hz
         const mid = avgRange(5, 17);  // ~470–1600 Hz
         const high = avgRange(17, 56);// ~1600–5250 Hz
         audioLevelRef.current = rms;
-        onSendLipSync?.({ active: true, source: "gemini", rms, low, mid, high });
+        onSendLipSync?.({ active: true, source: "gemini", rms, peak, low, mid, high });
       }
       lipPumpRafRef.current = requestAnimationFrame(tick);
     };
@@ -384,7 +391,7 @@ export function PrismHomeView({
       const ctx = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.52;
+      analyser.smoothingTimeConstant = 0.38;
       analyser.connect(ctx.destination);
       playCtxRef.current = ctx;
       playAnalyserRef.current = analyser;

@@ -923,14 +923,87 @@
         const audio = {
           active: false,
           source: "gemini",
-          rms: 0,           // Holi's speech playback loudness (drives lips ONLY — never particles!)
+          rms: 0,           // Holi's speech playback loudness (drives lips + jaw ONLY — never particles!)
+          peak: 0,          // Instantaneous syllable peak amplitude (drives wide shout / emphasis snaps!)
           micLevel: 0,      // User's live microphone loudness (drives particles exclusively!)
           low: 0, mid: 0, high: 0,
-          smoothRms: 0, smoothLow: 0, smoothMid: 0, smoothHigh: 0,
+          smoothRms: 0, smoothPeak: 0, smoothLow: 0, smoothMid: 0, smoothHigh: 0,
           smoothMic: 0,
           lastAudioAt: 0,
           lastMicAt: 0,
         };
+        const speechEmotion = {
+          mood: "neutral",
+          energyBias: 0,     // -0.38 whisper .. 0 neutral .. +0.48 shouting/urgent
+          smileBias: 0,
+          browBias: 0,
+          browTiltBias: 0,
+          squintBias: 0,
+          roundBias: 0,
+          blushBias: 0,
+          lastUpdatedAt: 0,
+        };
+        function detectSpeechEmotionAndEnergy(rawText) {
+          const t = String(rawText || "").trim();
+          if (!t) return;
+          const low = t.toLowerCase();
+          const exclCount = (t.match(/!/g) || []).length;
+          const hasCapsWord = /\b[A-Z]{3,}\b/.test(t);
+          const hasEllipsis = /\.{3}|…/.test(t);
+
+          let mood = "neutral", energy = 0, smile = 0, brow = 0, browTilt = 0, squint = 0, round = 0, blush = 0;
+
+          if (
+            exclCount >= 2 ||
+            hasCapsWord ||
+            /\b(stop|wait|hey|urgent|watch out|oh no|omg|loud|shout|hurry)\b/.test(low) ||
+            /रुको|सुनो|अरे|जल्दी|बंद करो|बचो/.test(t)
+          ) {
+            mood = "shout";
+            energy = Math.min(0.48, 0.28 + exclCount * 0.08 + (hasCapsWord ? 0.12 : 0));
+            brow = 0.0046; browTilt = -0.04; squint = 0.14; smile = -0.08; blush = 0.12;
+          } else if (
+            /\?!|!\?/.test(t) ||
+            /\b(whoa|wow|really|what|seriously|no way|amazing)\b/.test(low) ||
+            /वाह|सच में|कमाल|अरे वाह/.test(t)
+          ) {
+            mood = "surprised";
+            energy = 0.26; brow = 0.0072; round = 0.18; squint = -0.08; smile = 0.18; blush = 0.14;
+          } else if (
+            hasEllipsis ||
+            /\b(shh|quiet|whisper|softly|calm|gentle|sleepy|tired|sorry|slowly)\b/.test(low) ||
+            /धीरे|शान्त|शांत|सॉरी|माफ़|माफ|थक|सो जाओ/.test(t)
+          ) {
+            mood = "whisper";
+            energy = -0.34; brow = -0.0018; browTilt = -0.06; squint = 0.10; smile = 0.10;
+          } else if (
+            exclCount === 1 ||
+            /[😊😄🎉❤️✨😍]/.test(t) ||
+            /\b(great|awesome|happy|love|yay|haha|hehe|wonderful|nice|perfect|congrats|done)\b/.test(low) ||
+            /बढ़िया|मज़ा|मजा|खुश|शानदार|बधाई|हो गया|कर दिया/.test(t)
+          ) {
+            mood = "happy";
+            energy = exclCount === 1 ? 0.18 : 0.08;
+            smile = 0.34; squint = 0.20; brow = 0.0024; blush = 0.20;
+          } else if (
+            /\b(error|failed|warning|careful|issue|problem|hmm|think)\b/.test(low) ||
+            /त्रुटि|गलती|चेतावनी|ध्यान|समस्या/.test(t)
+          ) {
+            mood = "serious";
+            energy = -0.06; smile = -0.22; brow = -0.0016; browTilt = -0.10;
+          }
+
+          const blend = 0.62;
+          speechEmotion.mood = mood;
+          speechEmotion.energyBias = speechEmotion.energyBias * (1 - blend) + energy * blend;
+          speechEmotion.smileBias = speechEmotion.smileBias * (1 - blend) + smile * blend;
+          speechEmotion.browBias = speechEmotion.browBias * (1 - blend) + brow * blend;
+          speechEmotion.browTiltBias = speechEmotion.browTiltBias * (1 - blend) + browTilt * blend;
+          speechEmotion.squintBias = speechEmotion.squintBias * (1 - blend) + squint * blend;
+          speechEmotion.roundBias = speechEmotion.roundBias * (1 - blend) + round * blend;
+          speechEmotion.blushBias = speechEmotion.blushBias * (1 - blend) + blush * blend;
+          speechEmotion.lastUpdatedAt = performance.now();
+        }
         const lip = {
           speechId: "", pendingBuf: "", charCursor: 0, lastDeltaAt: 0,
           timeline: [], timelineEndSec: 0, clockSec: 0, pace: 1.04,
@@ -941,7 +1014,7 @@
           lip.speechId = ""; lip.pendingBuf = ""; lip.charCursor = 0;
           lip.timeline = []; lip.timelineEndSec = 0; lip.clockSec = 0;
           lip.ttsStartedAt = 0; lip.ttsOffsetSec = 0;
-          if (clearAudio) { audio.active = false; audio.rms = 0; audio.low = 0; audio.mid = 0; audio.high = 0; }
+          if (clearAudio) { audio.active = false; audio.rms = 0; audio.peak = 0; audio.low = 0; audio.mid = 0; audio.high = 0; }
         }
         function appendTokensToStreamTimeline(tokensText) {
           if (!tokensText) return;
@@ -988,17 +1061,20 @@
           if (typeof p.active === "boolean") {
             audio.active = p.active;
             if (!p.active && !p.delta) {
-              audio.rms = 0; audio.low = 0; audio.mid = 0; audio.high = 0;
+              audio.rms = 0; audio.peak = 0; audio.low = 0; audio.mid = 0; audio.high = 0;
               if (p.reset || audio.source === "tts") {
                 lip.pendingBuf = ""; lip.timeline = []; lip.timelineEndSec = 0; lip.clockSec = 0; lip.ttsStartedAt = 0;
               }
             }
           }
           if (typeof p.rms === "number") { audio.rms = Math.max(0, Math.min(1, p.rms)); audio.lastAudioAt = performance.now(); }
+          if (typeof p.peak === "number") { audio.peak = Math.max(0, Math.min(1, p.peak)); audio.lastAudioAt = performance.now(); }
+          else if (typeof p.rms === "number") { audio.peak = Math.max(audio.rms, audio.peak * 0.72); }
           if (typeof p.low === "number") audio.low = Math.max(0, Math.min(1, p.low));
           if (typeof p.mid === "number") audio.mid = Math.max(0, Math.min(1, p.mid));
           if (typeof p.high === "number") audio.high = Math.max(0, Math.min(1, p.high));
           if (p.source === "tts" && typeof p.text === "string" && p.text.trim()) {
+            detectSpeechEmotionAndEnergy(p.text);
             lip.speechId = p.speechId || `tts_${Date.now()}`;
             lip.timeline = buildSpeechTimeline(p.text, lip.pace);
             lip.timelineEndSec = lip.timeline[lip.timeline.length - 1]?.atSec || 0;
@@ -1019,6 +1095,7 @@
               lip.timeline = []; lip.timelineEndSec = 0; lip.clockSec = 0;
             }
             audio.active = true; lip.lastDeltaAt = performance.now(); lip.pendingBuf += p.delta;
+            detectSpeechEmotionAndEnergy(lip.pendingBuf);
             const m = lip.pendingBuf.match(/^([\s\S]*[\s,.!?;:।])([\s\S]*)$/);
             if (m) { appendTokensToStreamTimeline(m[1]); lip.pendingBuf = m[2]; }
           }
@@ -1593,8 +1670,10 @@
             float puckerWidth = mix(spreadWidth, 1.24, uMouthRound);
             uv.x = mix(uv.x, 0.500 + (uv.x - 0.500) * puckerWidth, lipZoneMask);
 
-            float mHalfW = mix(0.065, 0.043, uMouthRound);
-            float mxRaw = (vUv.x - 0.500) / max(0.032, mHalfW);
+            float loudFactor = smoothstep(0.54, 1.0, uSpeechIntensity);
+            float quietFactor = 1.0 - smoothstep(0.08, 0.44, uSpeechIntensity);
+            float mHalfW = mix(0.065, 0.043, uMouthRound) + loudFactor * 0.010 * (1.0 - uMouthRound) - quietFactor * 0.008;
+            float mxRaw = (vUv.x - 0.500) / max(0.030, mHalfW);
             float mx = (uv.x - 0.500) / 0.065;
             float seamCurve = mix(-0.0122, 0.0018, uMouthRound);
             float seamY = 0.5625 + seamCurve * mxRaw * mxRaw;
@@ -1607,27 +1686,29 @@
             float roundProfile = sqrt(gapShapeSq) * (0.88 + 0.12 * gapShapeSq);
             float flatProfile = gapShapeSq * (0.58 + 0.42 * gapShapeSq);
             float apertureProfile = mix(flatProfile, roundProfile, uMouthRound);
-            float openHalf = uMouthOpen * (1.0 - uLipPress * 0.88) * mix(0.0222, 0.0274, uMouthRound) * apertureProfile;
-            float upperRatio = mix(0.30, 0.42, uMouthRound);
-            float lowerRatio = mix(0.70, 0.58, uMouthRound);
+            float dynOpenScale = mix(0.62, 1.46, smoothstep(0.08, 1.0, uSpeechIntensity));
+            float openHalf = uMouthOpen * (1.0 - uLipPress * 0.90) * mix(0.0218, 0.0272, uMouthRound) * dynOpenScale * apertureProfile;
+            float upperRatio = mix(0.30, 0.42, uMouthRound) + loudFactor * 0.04;
+            float lowerRatio = mix(0.70, 0.58, uMouthRound) - loudFactor * 0.04;
             float upperEdge = seamY - openHalf * upperRatio;
             float lowerEdge = seamY + openHalf * lowerRatio;
 
-            float jawXMask = 1.0 - smoothstep(0.040, 0.168, abs(vUv.x - 0.500));
-            float jawYMask = smoothstep(0.550, 0.576, vUv.y) * (1.0 - smoothstep(0.628, 0.696, vUv.y));
-            float jawShift = uJawDrop * 0.0168 * jawXMask * jawYMask;
-            uv.x += (vUv.x - 0.500) * uJawDrop * 0.016 * smoothstep(0.576, 0.640, vUv.y) * (1.0 - smoothstep(0.640, 0.696, vUv.y)) * jawXMask;
+            float jawXMask = 1.0 - smoothstep(0.038, 0.172, abs(vUv.x - 0.500));
+            float jawYMask = smoothstep(0.550, 0.576, vUv.y) * (1.0 - smoothstep(0.630, 0.702, vUv.y));
+            float dynJawScale = mix(0.56, 1.54, smoothstep(0.06, 1.0, uSpeechIntensity));
+            float jawShift = uJawDrop * 0.0168 * dynJawScale * jawXMask * jawYMask;
+            uv.x += (vUv.x - 0.500) * uJawDrop * (0.014 + 0.012 * loudFactor) * smoothstep(0.576, 0.640, vUv.y) * (1.0 - smoothstep(0.640, 0.702, vUv.y)) * jawXMask;
 
             vec2 lipUv = uv;
-            float lipSpanMask = 1.0 - smoothstep(0.52, 1.32, abs(mxRaw));
-            float upperLipMask = lipSpanMask * smoothstep(0.510, 0.544, vUv.y) * (1.0 - smoothstep(upperEdge - 0.004, upperEdge + 0.006, vUv.y));
-            float lowerLipMask = lipSpanMask * smoothstep(lowerEdge - 0.006, lowerEdge + 0.004, vUv.y) * (1.0 - smoothstep(0.594, 0.652, vUv.y));
+            float lipSpanMask = 1.0 - smoothstep(0.52, 1.34, abs(mxRaw));
+            float upperLipMask = lipSpanMask * smoothstep(0.508, 0.544, vUv.y) * (1.0 - smoothstep(upperEdge - 0.004, upperEdge + 0.006, vUv.y));
+            float lowerLipMask = lipSpanMask * smoothstep(lowerEdge - 0.006, lowerEdge + 0.004, vUv.y) * (1.0 - smoothstep(0.594, 0.660, vUv.y));
             lipUv.y += upperLipMask * openHalf * upperRatio;
-            lipUv.y -= (lowerLipMask * openHalf * lowerRatio * 0.80 + jawShift * 0.90);
-            lipUv.y += (1.0 - smoothstep(0.0, 0.076, abs(vUv.x - 0.500))) * smoothstep(0.518, 0.540, vUv.y) * (1.0 - smoothstep(0.548, 0.566, vUv.y)) * uSpeechIntensity * 0.0018 * (1.0 - uLipPress);
+            lipUv.y -= (lowerLipMask * openHalf * lowerRatio * 0.82 + jawShift * 0.92);
+            lipUv.y += (1.0 - smoothstep(0.0, 0.076, abs(vUv.x - 0.500))) * smoothstep(0.518, 0.540, vUv.y) * (1.0 - smoothstep(0.548, 0.566, vUv.y)) * uSpeechIntensity * 0.0024 * (1.0 - uLipPress);
             if (uLipPress > 0.02) {
               float pressZone = (1.0 - smoothstep(0.45, 1.18, abs(mxRaw))) * (1.0 - smoothstep(0.0, 0.026, abs(vUv.y - seamY)));
-              lipUv.y = mix(lipUv.y, mix(lipUv.y, seamY, 0.30), pressZone * uLipPress);
+              lipUv.y = mix(lipUv.y, mix(lipUv.y, seamY, 0.34), pressZone * uLipPress);
             }
 
             vec4 col;
@@ -1644,13 +1725,13 @@
               col.rgb += vec3(0.98, 0.70, 0.64) * gL * cheekLift * 0.074 * col.a;
               col.rgb += vec3(0.82, 0.62, 0.90) * gR * cheekLift * 0.066 * col.a;
               float naso = min(1.0, max(0.0, 1.0 - smoothstep(0.12, 1.0, length(vec2((vUv.x - 0.430) / 0.028, (vUv.y - 0.547) / 0.030)))) + max(0.0, 1.0 - smoothstep(0.12, 1.0, length(vec2((vUv.x - 0.570) / 0.028, (vUv.y - 0.547) / 0.030)))));
-              col.rgb *= mix(1.0, 0.935, naso * (cheekLift * 0.68 + uMouthRound * 0.42));
+              col.rgb *= mix(1.0, 0.935, naso * (cheekLift * 0.68 + uMouthRound * 0.42 + loudFactor * 0.25));
             }
-            if (uJawDrop > 0.02 && vUv.y > 0.570 && vUv.y < 0.628 && abs(vUv.x - 0.500) < 0.095) {
-              float chinCrease = (1.0 - smoothstep(0.0, 0.019, abs(vUv.y - (lowerEdge + 0.019)))) * (1.0 - smoothstep(0.018, 0.082, abs(vUv.x - 0.500)));
-              col.rgb *= mix(1.0, 0.90, chinCrease * uJawDrop * 0.65);
+            if (uJawDrop > 0.02 && vUv.y > 0.570 && vUv.y < 0.638 && abs(vUv.x - 0.500) < 0.100) {
+              float chinCrease = (1.0 - smoothstep(0.0, 0.020, abs(vUv.y - (lowerEdge + 0.019)))) * (1.0 - smoothstep(0.018, 0.086, abs(vUv.x - 0.500)));
+              col.rgb *= mix(1.0, 0.88, chinCrease * uJawDrop * (0.65 + 0.28 * loudFactor));
             }
-            if (uMouthRound > 0.04 && abs(mxRaw) < 1.38 && vUv.y > 0.522 && vUv.y < 0.616) {
+            if (uMouthRound > 0.04 && abs(mxRaw) < 1.38 && vUv.y > 0.522 && vUv.y < 0.620) {
               vec3 rimCol = mix(vec3(0.95, 0.65, 0.67), vec3(0.76, 0.53, 0.74), clamp((vUv.x - 0.44) / 0.12, 0.0, 1.0)) * col.a;
               float topRim = (1.0 - smoothstep(0.0, 0.010, abs(vUv.y - (upperEdge - 0.0046)))) * (1.0 - smoothstep(0.18, 1.06, abs(mxRaw)));
               float botRim = (1.0 - smoothstep(0.0, 0.011, abs(vUv.y - (lowerEdge + 0.0056)))) * (1.0 - smoothstep(0.18, 1.06, abs(mxRaw)));
@@ -1659,25 +1740,26 @@
             }
             if (uLipPress > 0.04 && abs(mxRaw) < 0.98) {
               float seamLine = (1.0 - smoothstep(0.0, 0.0038, abs(vUv.y - seamY))) * (1.0 - smoothstep(0.58, 0.96, abs(mxRaw)));
-              col.rgb = mix(col.rgb, vec3(0.36, 0.17, 0.21) * col.a, seamLine * uLipPress * 0.42);
+              col.rgb = mix(col.rgb, vec3(0.36, 0.17, 0.21) * col.a, seamLine * uLipPress * 0.44);
             }
             if (openHalf > 0.0008 && abs(mxRaw) < 1.08 && vUv.y > upperEdge - 0.006 && vUv.y < lowerEdge + 0.006) {
               float bevelTop = (1.0 - smoothstep(0.0, 0.006, abs(vUv.y - upperEdge))) * (1.0 - smoothstep(0.62, 1.04, abs(mxRaw)));
               float bevelBot = (1.0 - smoothstep(0.0, 0.006, abs(vUv.y - lowerEdge))) * (1.0 - smoothstep(0.62, 1.04, abs(mxRaw)));
-              col.rgb *= mix(1.0, 0.87, (bevelTop * 0.65 + bevelBot * 0.42) * smoothstep(0.0008, 0.0045, openHalf));
-              float cavityAlpha = smoothstep(upperEdge - 0.0036, upperEdge + 0.0038, vUv.y) * (1.0 - smoothstep(lowerEdge - 0.0038, lowerEdge + 0.0036, vUv.y)) * (1.0 - smoothstep(0.62, 1.00, abs(mxRaw))) * smoothstep(0.0008, 0.0052, openHalf);
+              col.rgb *= mix(1.0, 0.85, (bevelTop * 0.65 + bevelBot * 0.45) * smoothstep(0.0008, 0.0045, openHalf));
+              float cavityAlpha = smoothstep(upperEdge - 0.0036, upperEdge + 0.0038, vUv.y) * (1.0 - smoothstep(lowerEdge - 0.0038, lowerEdge + 0.0036, vUv.y)) * (1.0 - smoothstep(0.62, 1.00, abs(mxRaw))) * smoothstep(0.0008, 0.0048, openHalf);
               if (cavityAlpha > 0.001) {
                 float relY = clamp((vUv.y - upperEdge) / max(0.003, lowerEdge - upperEdge), 0.0, 1.0);
                 float lrGrad = clamp((vUv.x - 0.445) / 0.11, 0.0, 1.0);
-                vec3 darkInner = mix(mix(vec3(0.28, 0.11, 0.13), vec3(0.20, 0.08, 0.14), lrGrad), vec3(0.12, 0.04, 0.07), uMouthRound * 0.68);
-                vec3 midInner = mix(mix(vec3(0.50, 0.21, 0.23), vec3(0.37, 0.16, 0.25), lrGrad), vec3(0.25, 0.09, 0.14), uMouthRound * 0.60);
+                vec3 darkInner = mix(mix(vec3(0.28, 0.11, 0.13), vec3(0.20, 0.08, 0.14), lrGrad), vec3(0.10, 0.03, 0.06), max(uMouthRound * 0.68, loudFactor * 0.55));
+                vec3 midInner = mix(mix(vec3(0.50, 0.21, 0.23), vec3(0.37, 0.16, 0.25), lrGrad), vec3(0.22, 0.08, 0.12), max(uMouthRound * 0.60, loudFactor * 0.35));
                 vec3 cavity = mix(darkInner, midInner, smoothstep(0.16, 0.82, relY));
                 float tRelY = relY - mxRaw * mxRaw * 0.10;
                 float teethBand = (1.0 - smoothstep(0.16, mix(0.32, 0.46, uTeethShow), tRelY)) * smoothstep(0.04, 0.16, tRelY);
                 vec3 teethCol = mix(vec3(0.90, 0.82, 0.79), vec3(0.80, 0.74, 0.80), lrGrad) * (0.96 + 0.04 * cos(mxRaw * 14.0)) * (1.0 - 0.30 * abs(mxRaw)) * mix(0.68, 1.0, smoothstep(0.05, 0.24, tRelY));
-                cavity = mix(cavity, teethCol, teethBand * (1.0 - smoothstep(0.42, 0.80, abs(mxRaw))) * smoothstep(0.06, 0.28, uMouthOpen) * uTeethShow * (1.0 - uMouthRound * 0.86) * 0.80);
-                cavity = mix(cavity, mix(vec3(0.76, 0.39, 0.42), vec3(0.62, 0.31, 0.40), lrGrad), smoothstep(0.50, 0.92, relY) * (1.0 - smoothstep(0.0, 0.68, abs(mxRaw))) * smoothstep(0.26, 0.62, uMouthOpen) * (1.0 - uMouthRound * 0.80) * 0.58);
-                cavity *= mix(0.58, 1.0, smoothstep(0.0, 0.26, relY)) * mix(0.70, 1.0, 1.0 - abs(mxRaw) * mix(0.48, 0.72, uMouthRound));
+                cavity = mix(cavity, teethCol, teethBand * (1.0 - smoothstep(0.42, 0.82, abs(mxRaw))) * smoothstep(0.06, 0.28, uMouthOpen) * uTeethShow * (1.0 - uMouthRound * 0.86) * (0.78 + 0.18 * loudFactor));
+                float tongueVis = smoothstep(0.46, 0.90, relY) * (1.0 - smoothstep(0.0, 0.70, abs(mxRaw))) * smoothstep(0.22, 0.58, uMouthOpen) * (1.0 - uMouthRound * 0.78) * (0.56 + 0.26 * loudFactor);
+                cavity = mix(cavity, mix(vec3(0.76, 0.39, 0.42), vec3(0.62, 0.31, 0.40), lrGrad), tongueVis);
+                cavity *= mix(0.54, 1.0, smoothstep(0.0, 0.26, relY)) * mix(0.68, 1.0, 1.0 - abs(mxRaw) * mix(0.48, 0.72, uMouthRound));
                 col.rgb = mix(col.rgb, cavity * col.a, cavityAlpha);
               }
             }
@@ -1884,21 +1966,35 @@
             const dt = Math.min(0.04, Math.max(0.001, (now - lastTs) / 1000));
             lastTs = now;
 
-            audio.smoothRms = smoothLerp(audio.smoothRms, audio.rms, audio.rms > audio.smoothRms ? 22 : 12, dt);
-            audio.smoothLow = smoothLerp(audio.smoothLow, audio.low, 18, dt);
-            audio.smoothMid = smoothLerp(audio.smoothMid, audio.mid, 18, dt);
-            audio.smoothHigh = smoothLerp(audio.smoothHigh, audio.high, 18, dt);
+            audio.smoothRms = smoothLerp(audio.smoothRms, audio.rms, audio.rms > audio.smoothRms ? 24 : 13, dt);
+            audio.smoothPeak = smoothLerp(audio.smoothPeak, audio.peak, audio.peak > audio.smoothPeak ? 32 : 9, dt);
+            audio.smoothLow = smoothLerp(audio.smoothLow, audio.low, 20, dt);
+            audio.smoothMid = smoothLerp(audio.smoothMid, audio.mid, 20, dt);
+            audio.smoothHigh = smoothLerp(audio.smoothHigh, audio.high, 20, dt);
             const liveMicSrc = localMic.live ? Math.max(localMic.level, audio.micLevel * 0.45) : audio.micLevel;
             audio.smoothMic = smoothLerp(audio.smoothMic, liveMicSrc, liveMicSrc > audio.smoothMic ? 20 : 6.5, dt);
 
             if (audio.source !== "tts" && audio.active && now - audio.lastAudioAt > 450) {
               audio.rms = smoothLerp(audio.rms, 0, 12, dt);
+              audio.peak = smoothLerp(audio.peak, 0, 14, dt);
               if (audio.rms < 0.01 && now - lip.lastDeltaAt > 700) audio.active = false;
             }
             if (now - audio.lastMicAt > 450) audio.micLevel = smoothLerp(audio.micLevel, 0, 8, dt);
             if (lip.pendingBuf.trim() && now - lip.lastDeltaAt > 140) flushPendingWordBuffer();
 
-            const speakingNow = audio.active && (audio.source === "tts" || audio.smoothRms > 0.018 || lip.clockSec < lip.timelineEndSec);
+            // Gently relax emotional speech biases back to conversational neutral after utterance ends
+            if (now - speechEmotion.lastUpdatedAt > 900) {
+              const decay = Math.exp(-dt * 1.4);
+              speechEmotion.energyBias *= decay;
+              speechEmotion.smileBias *= decay;
+              speechEmotion.browBias *= decay;
+              speechEmotion.browTiltBias *= decay;
+              speechEmotion.squintBias *= decay;
+              speechEmotion.roundBias *= decay;
+              speechEmotion.blushBias *= decay;
+            }
+
+            const speakingNow = audio.active && (audio.source === "tts" || audio.smoothRms > 0.014 || lip.clockSec < lip.timelineEndSec);
             avatarSpeakingNow = speakingNow;
             const activeSk = getActiveStateKey();
             const stateMeta = EIGHT_STATES[activeSk] || EIGHT_STATES.idle;
@@ -1958,19 +2054,31 @@
             let speechOpenTarget = 0, speechWidthTarget = 0, speechRoundTarget = 0;
             let speechPressTarget = 0, speechTeethTarget = 0, speechSmileRelaxTarget = 0;
             let speechIntensityTarget = 0, speechBrowLift = 0, targetNod = 0;
+            let speechVocalLevel = 0;
             if (speakingNow) {
               const tl = lip.timeline;
-              const voiced = audio.source === "tts" || audio.smoothRms > 0.032;
+              const voiced = audio.source === "tts" || audio.smoothRms > 0.022;
               const backlog = lip.timelineEndSec - lip.clockSec;
               if (audio.source === "tts") lip.clockSec = lip.ttsStartedAt > 0 ? Math.max(0, (now - lip.ttsStartedAt) / 1000 + lip.ttsOffsetSec) : 0;
               else if (tl.length > 0 && voiced) lip.clockSec = Math.min(lip.timelineEndSec, lip.clockSec + dt * (backlog > 0.75 ? 1.32 : backlog > 0.35 ? 1.10 : backlog < 0.10 ? 0.78 : 1.0));
 
-              const fOpen = Math.max(0, Math.min(0.88, (audio.smoothRms - 0.020) * 1.45 + audio.smoothMid * 0.42 + audio.smoothLow * 0.22));
-              const fRound = Math.max(0, Math.min(0.85, (audio.smoothLow - audio.smoothHigh * 0.72) * 1.45));
-              const fWidth = Math.max(-0.82, Math.min(0.80, (audio.smoothHigh - audio.smoothLow * 0.55) * 1.40 - fRound * 0.62));
-              const fTeeth = Math.max(0, Math.min(0.76, audio.smoothHigh * 1.15 * (1 - fRound * 0.78)));
-              const fRelax = Math.max(0, Math.min(0.90, fRound * 0.85 + fOpen * 0.22));
-              const fInt = Math.max(0, Math.min(1, audio.smoothRms * 1.4));
+              const rawEnergy = Math.max(0, Math.min(1, audio.smoothRms * 0.72 + audio.smoothPeak * 0.28));
+              speechVocalLevel = Math.max(0, Math.min(1, rawEnergy + speechEmotion.energyBias * 0.55));
+              // Nonlinear openness curve: whisper (~0.12) stays soft/narrow, normal (~0.45-0.60) crisp, shout (0.85+) wide!
+              const dynScale =
+                speechVocalLevel < 0.24
+                  ? 0.28 + (speechVocalLevel / 0.24) * 0.28
+                  : speechVocalLevel < 0.62
+                    ? 0.56 + ((speechVocalLevel - 0.24) / 0.38) * 0.46
+                    : 1.02 + ((speechVocalLevel - 0.62) / 0.38) * 0.44;
+              const loudSnap = smoothstep(0.58, 1.0, speechVocalLevel);
+
+              const fOpen = Math.max(0, Math.min(1, Math.pow(Math.max(0, rawEnergy - 0.014) / 0.78, 0.90) + audio.smoothMid * 0.22 + audio.smoothLow * 0.14));
+              const fRound = Math.max(0, Math.min(0.88, (audio.smoothLow - audio.smoothHigh * 0.72) * 1.45 + speechEmotion.roundBias));
+              const fWidth = Math.max(-0.86, Math.min(0.88, (audio.smoothHigh - audio.smoothLow * 0.52) * 1.38 - fRound * 0.60 + loudSnap * 0.18 * (1 - fRound)));
+              const fTeeth = Math.max(0, Math.min(0.88, audio.smoothHigh * 1.15 * (1 - fRound * 0.78) + loudSnap * 0.22 * (1 - fRound)));
+              const fRelax = Math.max(0, Math.min(0.95, fRound * 0.85 + fOpen * 0.24 + loudSnap * 0.30));
+              const fInt = speechVocalLevel;
 
               if (tl.length > 0 && (audio.source === "tts" || backlog > 0.015)) {
                 let idx = tl.length - 1;
@@ -1982,26 +2090,40 @@
                 const pPress = cr((f) => f.lipPress, 0, 1), pTeeth = cr((f) => f.teeth, 0, 1), pRelax = cr((f) => f.smileRelax, 0, 1);
                 const pInt = cr((f) => f.intensity, 0, 1), pNod = cr((f) => f.nod, 0, 1);
                 if (audio.source === "tts") {
-                  speechOpenTarget = pOpen; speechWidthTarget = pWidth; speechRoundTarget = pRound;
-                  speechPressTarget = pPress; speechTeethTarget = pTeeth; speechSmileRelaxTarget = pRelax; speechIntensityTarget = pInt;
+                  const ttsEnergy = Math.max(0.14, Math.min(1, pInt * 0.72 + Math.max(0, 0.32 + speechEmotion.energyBias)));
+                  const ttsScale = ttsEnergy < 0.28 ? 0.44 : ttsEnergy < 0.65 ? 0.78 + (ttsEnergy - 0.28) * 0.62 : 1.02 + (ttsEnergy - 0.65) * 1.15;
+                  speechVocalLevel = ttsEnergy;
+                  speechOpenTarget = Math.min(1, pOpen * ttsScale * (1 - pPress * 0.88));
+                  speechWidthTarget = Math.max(-0.9, Math.min(0.9, pWidth + speechEmotion.smileBias * 0.28));
+                  speechRoundTarget = Math.min(0.94, pRound + speechEmotion.roundBias * 0.45);
+                  speechPressTarget = pPress * (ttsEnergy < 0.32 ? 1.12 : 1.0);
+                  speechTeethTarget = Math.min(0.92, pTeeth * (0.68 + ttsEnergy * 0.52));
+                  speechSmileRelaxTarget = Math.max(pRelax, ttsEnergy > 0.72 ? 0.55 : 0);
+                  speechIntensityTarget = ttsEnergy;
                 } else {
-                  const gate = smoothstep(0.015, 0.088, audio.smoothRms);
-                  const envBoost = 0.42 + 0.78 * Math.min(1, audio.smoothRms * 1.6);
-                  speechOpenTarget = Math.min(0.95, pOpen * envBoost * gate + fOpen * 0.24 * (1 - pPress));
-                  speechWidthTarget = pWidth * 0.80 + fWidth * 0.20;
-                  speechRoundTarget = Math.min(0.92, pRound * 0.82 + fRound * 0.18);
-                  speechPressTarget = pPress * (audio.smoothRms < 0.35 ? 1.0 : 0.45);
-                  speechTeethTarget = pTeeth * 0.78 + fTeeth * 0.22;
-                  speechSmileRelaxTarget = Math.max(pRelax * 0.85, fRelax * 0.35);
-                  speechIntensityTarget = Math.min(1, (pInt * 0.55 + fInt * 0.45) * gate);
+                  const gate = smoothstep(0.012, 0.068, rawEnergy);
+                  // Bilabial M/B/P stays closed briefly even during loud shouts before exploding open!
+                  const closureGuard = pPress > 0.62 ? 0.22 : 1.0;
+                  speechOpenTarget = Math.min(1, (pOpen * dynScale * closureGuard * gate) + fOpen * 0.22 * closureGuard * (1 - pPress * 0.85));
+                  speechWidthTarget = Math.max(-0.92, Math.min(0.92, pWidth * 0.76 + fWidth * 0.24 + speechEmotion.smileBias * 0.25));
+                  speechRoundTarget = Math.min(0.94, pRound * 0.80 + fRound * 0.20);
+                  speechPressTarget = pPress * (speechVocalLevel < 0.30 ? 1.12 : pPress > 0.62 ? 0.96 : 0.72);
+                  speechTeethTarget = Math.min(0.94, (pTeeth * 0.74 + fTeeth * 0.26) * (0.62 + speechVocalLevel * 0.58));
+                  speechSmileRelaxTarget = Math.max(pRelax * 0.85, fRelax * 0.35, loudSnap * 0.48);
+                  speechIntensityTarget = Math.min(1, (pInt * 0.38 + fInt * 0.62) * gate);
                 }
-                speechBrowLift = pNod * 0.0032 + speechIntensityTarget * 0.0014;
-                targetNod = pNod * 0.65 + speechIntensityTarget * 0.22;
+                speechBrowLift = pNod * 0.0034 + speechIntensityTarget * 0.0022 + loudSnap * 0.0040 + speechEmotion.browBias;
+                targetNod = pNod * (0.58 + loudSnap * 0.50) + speechIntensityTarget * 0.26;
               } else {
-                const gate = smoothstep(0.018, 0.085, audio.smoothRms);
-                speechOpenTarget = fOpen * gate; speechWidthTarget = fWidth; speechRoundTarget = fRound;
-                speechTeethTarget = fTeeth; speechSmileRelaxTarget = fRelax; speechIntensityTarget = fInt * gate;
-                speechBrowLift = speechIntensityTarget * 0.0024; targetNod = speechIntensityTarget * 0.30;
+                const gate = smoothstep(0.014, 0.068, rawEnergy);
+                speechOpenTarget = Math.min(1, fOpen * dynScale * gate);
+                speechWidthTarget = fWidth;
+                speechRoundTarget = fRound;
+                speechTeethTarget = Math.min(0.92, fTeeth * (0.62 + speechVocalLevel * 0.55));
+                speechSmileRelaxTarget = fRelax;
+                speechIntensityTarget = fInt * gate;
+                speechBrowLift = speechIntensityTarget * 0.0032 + loudSnap * 0.0038 + speechEmotion.browBias;
+                targetNod = speechIntensityTarget * (0.32 + loudSnap * 0.36);
               }
             }
 
@@ -2009,33 +2131,39 @@
             impulse.bounce = Math.max(0, impulse.bounce - dt * 2.7);
             impulse.hairToss *= Math.pow(0.08, dt);
 
-            const browL = stepSpring(sBrowL, pose.browL + (hovered ? 0.003 : 0) + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv, 78, 17.5, dt);
-            const browR = stepSpring(sBrowR, pose.browR + (hovered ? 0.003 : 0) + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv * 0.86, 72, 16.8, dt);
-            const browTiltL = stepSpring(sBrowTiltL, pose.browTiltL, 76, 17, dt);
-            const browTiltR = stepSpring(sBrowTiltR, pose.browTiltR, 72, 16.5, dt);
-            const squint = stepSpring(sSquint, Math.min(1, pose.squint + blinkAmount * 0.18 + (speakingNow ? speechIntensityTarget * 0.16 : 0)), 80, 17, dt);
-            const baseSmile = Math.min(1, pose.smile + (hovered ? 0.14 : 0) + microSmilePulse * microEnv);
+            const emAmt = speakingNow ? 1.0 : 0.0;
+            const browL = stepSpring(sBrowL, pose.browL + (hovered ? 0.003 : 0) + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv, 82, 17.5, dt);
+            const browR = stepSpring(sBrowR, pose.browR + (hovered ? 0.003 : 0) + speechBrowLift - blinkAmount * 0.0022 + microBrowPulse * microEnv * 0.86, 76, 16.8, dt);
+            const browTiltL = stepSpring(sBrowTiltL, pose.browTiltL + speechEmotion.browTiltBias * emAmt, 78, 17, dt);
+            const browTiltR = stepSpring(sBrowTiltR, pose.browTiltR + speechEmotion.browTiltBias * emAmt, 74, 16.5, dt);
+            const squint = stepSpring(sSquint, Math.max(0, Math.min(1, pose.squint + blinkAmount * 0.18 + (speakingNow ? speechIntensityTarget * 0.18 + speechEmotion.squintBias : 0))), 82, 17, dt);
+            const baseSmile = Math.max(-0.4, Math.min(1, pose.smile + (hovered ? 0.14 : 0) + microSmilePulse * microEnv + speechEmotion.smileBias * emAmt));
             const smile = stepSpring(sSmile, speakingNow ? baseSmile * (1 - speechSmileRelaxTarget * 0.78) : baseSmile, 68, 16.2, dt);
-            const blush = stepSpring(sBlush, Math.min(1, pose.blush + (speakingNow ? speechIntensityTarget * 0.12 : 0)), pose.blush > sBlush.v ? 42 : 24, 12, dt);
+            const blush = stepSpring(sBlush, Math.min(1, pose.blush + (speakingNow ? speechIntensityTarget * 0.14 + speechEmotion.blushBias : 0)), pose.blush > sBlush.v ? 42 : 24, 12, dt);
 
             const rawOpen = speakingNow ? speechOpenTarget : pose.mouthOpenBase;
             const rawWidth = speakingNow ? speechWidthTarget : pose.mouthWidthBase;
             const rawRound = speakingNow ? speechRoundTarget : pose.mouthRoundBase;
             const rawPress = speakingNow ? speechPressTarget : 0;
             const rawTeeth = speakingNow ? speechTeethTarget : pose.teethBase;
-            const rawJaw = speakingNow ? speechOpenTarget * (0.72 + speechIntensityTarget * 0.34) * (1 - speechPressTarget * 0.86) : pose.mouthOpenBase * 0.62;
+            const jawIntensityMul = speakingNow ? (0.48 + speechIntensityTarget * 0.88) : 0.62;
+            const rawJaw = speakingNow ? Math.min(1, speechOpenTarget * jawIntensityMul * (1 - speechPressTarget * 0.88)) : pose.mouthOpenBase * 0.62;
             const rawCheek = speakingNow
-              ? Math.min(1, speechIntensityTarget * 0.68 + Math.max(0, speechWidthTarget) * 0.50 + Math.max(0, smile) * 0.28 + speechRoundTarget * 0.14)
+              ? Math.min(1, speechIntensityTarget * 0.72 + Math.max(0, speechWidthTarget) * 0.52 + Math.max(0, smile) * 0.28 + speechRoundTarget * 0.16)
               : Math.min(1, Math.max(0, smile * 0.42));
 
-            const mouthOpen = Math.max(0, Math.min(1, stepSpring(sMouthOpen, smoothLerp(sMouthOpen.v, rawOpen, rawOpen > sMouthOpen.v ? 16.5 : 10.5, dt), 155, 23, dt)));
-            const mouthWidth = Math.max(-1, Math.min(1, stepSpring(sMouthWidth, smoothLerp(sMouthWidth.v, rawWidth, 11.5, dt), 124, 21.0, dt)));
-            const mouthRound = Math.max(0, Math.min(1, stepSpring(sMouthRound, smoothLerp(sMouthRound.v, rawRound, 11.8, dt), 128, 21.5, dt)));
-            const lipPress = Math.max(0, Math.min(1, stepSpring(sLipPress, smoothLerp(sLipPress.v, rawPress, 13.5, dt), 144, 22.8, dt)));
-            const teethShow = Math.max(0, Math.min(1, stepSpring(sTeethShow, smoothLerp(sTeethShow.v, rawTeeth, 10.2, dt), 108, 19.8, dt)));
-            const jawDrop = Math.max(0, Math.min(1, stepSpring(sJawDrop, smoothLerp(sJawDrop.v, rawJaw, rawJaw > sJawDrop.v ? 11.2 : 8.2, dt), 108, 19.5, dt)));
-            const cheekShift = Math.max(0, Math.min(1, stepSpring(sCheekShift, smoothLerp(sCheekShift.v, rawCheek, 8.2, dt), 76, 16.2, dt)));
-            const speechIntensity = Math.max(0, Math.min(1, stepSpring(sIntensity, smoothLerp(sIntensity.v, speakingNow ? speechIntensityTarget : 0, 8.5, dt), 84, 17.5, dt)));
+            // Dynamic spring responsiveness: loud/shouted syllables snap open crisply; quiet whispers glide delicately
+            const openStiff = speakingNow ? 118 + speechVocalLevel * 82 : 135;
+            const openDamp = speakingNow ? 21 + speechVocalLevel * 3.5 : 22;
+            const openTrack = rawOpen > sMouthOpen.v ? 12.5 + speechVocalLevel * 8.5 : 9.0 + speechVocalLevel * 3.0;
+            const mouthOpen = Math.max(0, Math.min(1, stepSpring(sMouthOpen, smoothLerp(sMouthOpen.v, rawOpen, openTrack, dt), openStiff, openDamp, dt)));
+            const mouthWidth = Math.max(-1, Math.min(1, stepSpring(sMouthWidth, smoothLerp(sMouthWidth.v, rawWidth, 12.0, dt), 130, 21.2, dt)));
+            const mouthRound = Math.max(0, Math.min(1, stepSpring(sMouthRound, smoothLerp(sMouthRound.v, rawRound, 12.2, dt), 132, 21.5, dt)));
+            const lipPress = Math.max(0, Math.min(1, stepSpring(sLipPress, smoothLerp(sLipPress.v, rawPress, 14.5, dt), 152, 23.0, dt)));
+            const teethShow = Math.max(0, Math.min(1, stepSpring(sTeethShow, smoothLerp(sTeethShow.v, rawTeeth, 10.6, dt), 112, 20.0, dt)));
+            const jawDrop = Math.max(0, Math.min(1, stepSpring(sJawDrop, smoothLerp(sJawDrop.v, rawJaw, rawJaw > sJawDrop.v ? (9.5 + speechVocalLevel * 5.8) : 8.4, dt), 96 + speechVocalLevel * 48, 19.2, dt)));
+            const cheekShift = Math.max(0, Math.min(1, stepSpring(sCheekShift, smoothLerp(sCheekShift.v, rawCheek, 8.6, dt), 80, 16.5, dt)));
+            const speechIntensity = Math.max(0, Math.min(1, stepSpring(sIntensity, smoothLerp(sIntensity.v, speakingNow ? speechIntensityTarget : 0, 9.5, dt), 92, 18.0, dt)));
 
             const lidL = Math.max(0, Math.min(1, stepSpring(sLidL, Math.max(pose.baseLidL, blinkAmount), 380, 30, dt)));
             const lidR = Math.max(0, Math.min(1, stepSpring(sLidR, Math.max(pose.baseLidR, blinkAmount), 380, 30, dt)));

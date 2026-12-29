@@ -61,28 +61,30 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.6.1
+      - name: Publish GitHub Release v4.6.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.6.1
-          name: "Holi (होली) v4.6.1 — Hotfix for Gemini Live tools[24] 'type' Schema Error"
+          tag_name: v4.6.2
+          name: "Holi (होली) v4.6.2 — Dynamic Volume & Emotion Adaptive Lip-Sync, Jaw Articulation & Whisper-to-Shout Range"
           body: |
-            ## Holi (होली) v4.6.1 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.6.2 — Windows 10/11 (64-bit / x64)
 
-            ### Hotfix in v4.6.1:
-            - Fixed **`HTTP 400: The 'type' parameter is required at 'tools[24]'`** during Gemini Live `interactions_create` / **Diagnose** by adding `"type": "function"` to both `log_issue_or_request` (`tools[24]`) and `list_issue_log` (`tools[25]`).
-            - Added a permanent schema regression test inside `backend/tests/test_holi.py` ensuring **every** Live API tool declaration specifies a valid `type`, `name`, `description`, and `parameters`.
+            ### New in v4.6.2 (Dynamic Lip-Sync, Volume & Emotion Adaptation):
+            - **Un-Clipped Vocal Dynamic Range + Peak Envelope (`PrismHomeView.tsx`):** Fixed `×4.2` RMS clipping that flattened quiet/normal/loud speech to `1.0`. Replaced with a smooth nonlinear power curve (`silence → 0`, `whisper → ~0.12`, `normal → ~0.42–0.58`, `shout → 0.90–1.0`), added instantaneous syllable `peak` tracking, and lowered analyser smoothing (`0.52 → 0.38`) for sharp phoneme closures.
+            - **Real-Time Speech Emotion & Energy Analyzer (`overlay.html`):** Detects English, Hindi (Devanagari), and Hinglish emotional cues (`shout`, `surprised`, `whisper`, `happy`, `serious`) from live text + punctuation (`!`, `!!`, `ALL CAPS`, `...`, emojis) and blends them smoothly into brows, squint, smile, blush, cheeks, and head nod momentum.
+            - **Whisper-to-Shout GLSL Mouth & Jaw Scaling:** Dynamically expands mouth width, aperture height (`0.62×` quiet → `1.46×` shout), jaw drop (`0.56×` quiet → `1.54×` shout), inner cavity depth, and tongue/teeth visibility while keeping bilabial closures (`M`/`B`/`P`) sealed before bursting open.
+            - **Dynamic Muscle Spring Stiffness:** Loud/shouted syllables snap open crisply (`stiffness = 118..200`); quiet/whispered speech glides delicately.
 
-            ### Includes everything from v4.6.0 & v4.5.0:
-            - **Automated Issue & Task Log (`Logs` / `लॉग` Tab)** with auto-capture, voice dictation, and Markdown batch-review export.
-            - **Manually Draggable Borderless Floating Overlay** with user-only continuous particle visualizer & enhanced dynamic cheeks/lip-sync.
-            - **WhatsApp Desktop/Web & Windows 11 Insider Preview (`10.0.29728` Experimental Channel)** COM/UIA/BFS/Focus fixes.
+            ### Includes everything from v4.6.1, v4.6.0 & v4.5.0:
+            - Fixed Gemini Live `HTTP 400` missing `type='function'` on `tools[23]` / `tools[24]`.
+            - Automated Issue & Task Log (`Logs` / `लॉग` Tab) with auto-capture, voice dictation, and Markdown batch export.
+            - Draggable borderless floating overlay, user-only continuous particle visualizer, and WhatsApp / Windows 11 Insider Preview (`10.0.29728`) UI tracking fixes.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.6.1-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.6.1-x64.exe** — Portable Standalone
+            - **Holi-4.6.2-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.6.2-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.6.1-x64.exe
-            desktop/release/Holi-Portable-4.6.1-x64.exe
+            desktop/release/Holi-4.6.2-x64.exe
+            desktop/release/Holi-Portable-4.6.2-x64.exe
           draft: false
           prerelease: false
