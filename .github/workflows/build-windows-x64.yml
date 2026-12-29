@@ -61,26 +61,33 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.1.0
+      - name: Publish GitHub Release v4.2.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.1.0
-          name: "Holi (होली) v4.1.0 — New Liquid Glass & Prism Hologram UI + All v4.0.2 Voice Fixes"
+          tag_name: v4.2.0
+          name: "Holi (होली) v4.2.0 — Unified Liquid Glass UI + Interactive Floating Hologram Overlay"
           body: |
-            ## Holi (होली) v4.1.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.2.0 — Windows 10/11 (64-bit / x64)
 
-            ### New Liquid Glass & Prism Hologram UI (integrated from `HOLI-S-WORLD`):
-            - **4 Live Liquid Glass Themes:** Instant live switcher right below the floating glass header — **Aurora Glass**, **Crystal Mist** (bright frosted light glass), **Obsidian Mercury**, and **Prism Sync** (dynamically tints the ambient optical light mesh to match the active hologram color!).
-            - **8-State Organic Audio-Reactive `HoliHologram` Orb:** Smooth 60fps Canvas fluid ribbons + silk soundwaves + 16-bar live equalizer across `Ready`, `Listening`, `Thinking`, `Scanning Screen`, `Executing`, `Needs Approval`, `Verified Done`, and `Stopped`.
-            - **Dual Voice Workspace:** Switch seamlessly between **Hologram Hub** (new Prism design wired to your real Windows backend) and **Gemini Live Call** (full v4.0.2 real-time voice with fast async `httpx` REST session creation, `CC` live captions, `Diagnose`, local speaker lock, wake word, and `ttfa` latency badge).
-            - **Design Gallery Tab:** View all 4 high-resolution concept mockups & interactive HTML/CSS live theme previews with zoom lightbox.
-            - **Preserved All Windows x64 Controls:** Floating transparent Hologram Overlay (`Orbit`), Always-on-Top `Pin`, decoupled `EN`/`हि` UI language toggle, DPI-aware UIA/SoM clicking, and Emergency `Stop` (`Alt+Shift+Q`).
+            ### Changes in v4.2.0:
+            - **Completely Replaced the Old Voice UI with ONE Unified Liquid Glass Design:**
+              - Removed the separate `Hologram Hub` / `Gemini Live Call` split and old `LiveView` UI.
+              - The new **8-state organic `HoliHologram` orb** (`HOLI-S-WORLD`) now directly powers **real Gemini Live Voice** (`httpx` REST fast session creation, `AudioWorklet`, `Diagnose`, `ttfa` latency badge, local Speaker Lock, Wake Word, `Mute`, `Screen Vision`, and live `CC` captions).
+            - **Auto-Popup Floating Holographic Overlay with Built-In Controls:**
+              - Automatically pops up on the side of your Windows screen when Holi starts (always-on-top, transparent, draggable).
+              - Upgraded orb canvas to match the exact **Liquid Glass 8-state organic hologram** with live audio reactivity.
+              - Built-in glass controls right on the overlay:
+                1. **Mic (`Start / Stop Live Voice`)** — click orb or mic button to talk!
+                2. **Live Subtitles / Captions (`CC`)** — toggles floating live caption strip on the overlay & syncs with the main app!
+                3. **Open / Expand Main App** — brings up and maximizes the main Holi window!
+                4. **Settings** — opens the main window directly on Settings!
+                5. **Hide (`×`)** — hides the overlay cleanly (toggle back anytime from header `Orbit` icon or Settings).
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.1.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.1.0-x64.exe** — Portable Standalone
+            - **Holi-4.2.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.2.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.1.0-x64.exe
-            desktop/release/Holi-Portable-4.1.0-x64.exe
+            desktop/release/Holi-4.2.0-x64.exe
+            desktop/release/Holi-Portable-4.2.0-x64.exe
           draft: false
           prerelease: false

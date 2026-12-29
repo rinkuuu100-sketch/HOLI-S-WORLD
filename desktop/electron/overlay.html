@@ -16,7 +16,7 @@
         overflow: hidden;
         background: transparent !important;
         user-select: none;
-        -webkit-app-region: drag;
+        font-family: "Segoe UI", system-ui, sans-serif;
       }
       #wrap {
         width: 100%;
@@ -24,147 +24,357 @@
         display: flex;
         flex-direction: column;
         align-items: center;
+        justify-content: flex-end;
+        padding: 8px 10px 10px;
+        gap: 6px;
+        -webkit-app-region: drag;
+      }
+      .orb-btn {
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        padding: 0;
+        display: flex;
+        align-items: center;
         justify-content: center;
+        -webkit-app-region: no-drag;
       }
       canvas {
-        width: 170px;
-        height: 170px;
-        filter: drop-shadow(0 0 18px rgba(236, 72, 153, 0.35));
+        width: 162px;
+        height: 162px;
+        display: block;
       }
-      #label {
-        margin-top: -12px;
+      #status-pill {
         padding: 3px 10px;
         border-radius: 999px;
-        background: rgba(11, 14, 23, 0.72);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        color: #f1f5f9;
-        font-family: "Segoe UI", system-ui, sans-serif;
-        font-size: 11px;
+        background: rgba(12, 17, 28, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #f8fafc;
+        font-size: 10.5px;
         font-weight: 600;
-        letter-spacing: 0.04em;
-        backdrop-filter: blur(8px);
+        letter-spacing: 0.02em;
+        backdrop-filter: blur(18px);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      }
+      #dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #e97817;
+        flex-shrink: 0;
+      }
+      #caption-box {
+        width: 100%;
+        max-height: 54px;
+        overflow: hidden;
+        padding: 6px 10px;
+        border-radius: 14px;
+        background: rgba(12, 17, 28, 0.80);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #e2e8f0;
+        font-size: 11px;
+        line-height: 1.35;
+        text-align: center;
+        backdrop-filter: blur(20px);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+      }
+      #caption-box.hidden {
+        display: none;
+      }
+      #controls {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 8px;
+        border-radius: 16px;
+        background: rgba(12, 17, 28, 0.82);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        backdrop-filter: blur(24px);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        -webkit-app-region: no-drag;
+      }
+      .ctrl-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.06);
+        color: #e2e8f0;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 140ms ease;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .ctrl-btn:hover {
+        background: rgba(255, 255, 255, 0.18);
+        color: #ffffff;
+        transform: translateY(-1px);
+      }
+      .ctrl-btn.active-teal {
+        background: rgba(13, 148, 136, 0.85);
+        border-color: rgba(94, 234, 212, 0.65);
+        color: #ffffff;
+      }
+      .ctrl-btn.active-emerald {
+        background: rgba(5, 150, 105, 0.42);
+        border-color: rgba(110, 231, 183, 0.55);
+        color: #a7f3d0;
+      }
+      .ctrl-btn.close-btn:hover {
+        background: rgba(220, 38, 38, 0.85);
+        border-color: rgba(252, 165, 165, 0.6);
+      }
+      .ctrl-btn svg {
+        width: 14px;
+        height: 14px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
     </style>
   </head>
   <body>
     <div id="wrap">
-      <canvas id="holo" width="340" height="340"></canvas>
-      <div id="label">Holi • Idle</div>
+      <button class="orb-btn" id="orb-btn" title="Tap to start/stop voice">
+        <canvas id="holo" width="324" height="324"></canvas>
+      </button>
+
+      <div id="status-pill">
+        <span id="dot"></span>
+        <span id="label">Holi • Ready</span>
+      </div>
+
+      <div id="caption-box" class="hidden"></div>
+
+      <div id="controls">
+        <button class="ctrl-btn" id="btn-mic" title="Start / Stop Live Voice">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" x2="12" y1="19" y2="22" />
+          </svg>
+        </button>
+
+        <button class="ctrl-btn active-emerald" id="btn-cc" title="Subtitles / Live Captions (CC)">
+          CC
+        </button>
+
+        <button class="ctrl-btn" id="btn-expand" title="Open & Expand Holi">
+          <svg viewBox="0 0 24 24">
+            <polyline points="15 3 21 3 21 9" />
+            <polyline points="9 21 3 21 3 15" />
+            <line x1="21" x2="14" y1="3" y2="10" />
+            <line x1="3" x2="10" y1="21" y2="14" />
+          </svg>
+        </button>
+
+        <button class="ctrl-btn" id="btn-settings" title="Open Settings">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+        </button>
+
+        <button class="ctrl-btn close-btn" id="btn-close" title="Hide Overlay">
+          <svg viewBox="0 0 24 24">
+            <line x1="18" x2="6" y1="6" y2="18" />
+            <line x1="6" x2="18" y1="6" y2="18" />
+          </svg>
+        </button>
+      </div>
     </div>
+
     <script>
       const canvas = document.getElementById("holo");
       const ctx = canvas.getContext("2d");
       const label = document.getElementById("label");
+      const dot = document.getElementById("dot");
+      const captionBox = document.getElementById("caption-box");
+      const btnMic = document.getElementById("btn-mic");
+      const btnCc = document.getElementById("btn-cc");
+      const btnExpand = document.getElementById("btn-expand");
+      const btnSettings = document.getElementById("btn-settings");
+      const btnClose = document.getElementById("btn-close");
+      const orbBtn = document.getElementById("orb-btn");
 
-      let state = "idle"; // idle | listening | speaking | acting | connecting
+      const STATES = {
+        idle: { swatch: "#E97817", speed: 0.75, amp: 0.16, rgb: [[245,158,11],[244,63,94],[13,148,136]], ring: "rgba(255,255,255,0.45)" },
+        listening: { swatch: "#0D9488", speed: 1.55, amp: 0.3, rgb: [[13,148,136],[6,182,212],[20,184,166]], ring: "rgba(13,148,136,0.75)" },
+        thinking: { swatch: "#E97817", speed: 1.9, amp: 0.34, rgb: [[249,115,22],[245,158,11],[234,88,12]], ring: "rgba(233,120,23,0.75)" },
+        vision: { swatch: "#4F46E5", speed: 2.15, amp: 0.38, rgb: [[79,70,229],[99,102,241],[14,165,233]], ring: "rgba(79,70,229,0.75)" },
+        acting: { swatch: "#E1306C", speed: 2.45, amp: 0.44, rgb: [[225,48,108],[244,63,94],[251,113,133]], ring: "rgba(225,48,108,0.8)" },
+        approval: { swatch: "#D97706", speed: 0.9, amp: 0.26, rgb: [[217,119,6],[245,158,11],[180,83,9]], ring: "rgba(217,119,6,0.8)" },
+        done: { swatch: "#059669", speed: 0.85, amp: 0.2, rgb: [[5,150,105],[16,185,129],[13,148,136]], ring: "rgba(16,185,129,0.7)" },
+        stopped: { swatch: "#DC2626", speed: 0.12, amp: 0.04, rgb: [[220,38,38],[185,28,28],[248,113,113]], ring: "rgba(220,38,38,0.8)" },
+      };
+
+      let curState = "idle";
       let level = 0;
       let smoothLevel = 0;
       let phase = 0;
+      let ccEnabled = true;
+      let micActive = false;
+      const curRgb = [[245,158,11],[244,63,94],[13,148,136]];
 
-      const palettes = {
-        idle: ["#ff7a18", "#ec4899", "#06b6d4"],
-        connecting: ["#8b5cf6", "#ec4899", "#38bdf8"],
-        listening: ["#06b6d4", "#8b5cf6", "#ec4899"],
-        speaking: ["#ec4899", "#ff7a18", "#22d3ee"],
-        acting: ["#f59e0b", "#10b981", "#06b6d4"],
-      };
+      function send(action) {
+        if (window.holiOverlay?.sendAction) {
+          window.holiOverlay.sendAction(action);
+        }
+      }
 
-      const labels = {
-        idle: "Holi • Ready",
-        connecting: "Connecting...",
-        listening: "Listening",
-        speaking: "Speaking",
-        acting: "Controlling PC",
-      };
+      orbBtn.addEventListener("click", () => send("toggle-voice"));
+      btnMic.addEventListener("click", () => send("toggle-voice"));
+      btnCc.addEventListener("click", () => {
+        ccEnabled = !ccEnabled;
+        btnCc.classList.toggle("active-emerald", ccEnabled);
+        if (!ccEnabled) captionBox.classList.add("hidden");
+        send("toggle-captions");
+      });
+      btnExpand.addEventListener("click", () => send("open-main"));
+      btnSettings.addEventListener("click", () => send("open-settings"));
+      btnClose.addEventListener("click", () => send("hide-overlay"));
 
       if (window.holiOverlay?.onState) {
-        window.holiOverlay.onState((payload) => {
-          if (payload?.state) {
-            state = payload.state;
-            label.textContent = payload.label || labels[state] || "Holi";
+        window.holiOverlay.onState((p) => {
+          if (p?.state && STATES[p.state]) {
+            curState = p.state;
+            dot.style.background = STATES[curState].swatch;
           }
-          if (typeof payload?.level === "number") {
-            level = Math.max(0, Math.min(1, payload.level));
+          if (typeof p?.label === "string" && p.label) {
+            label.textContent = p.label;
+          }
+          if (typeof p?.level === "number") {
+            level = Math.max(0, Math.min(1, p.level));
+          }
+          if (typeof p?.micActive === "boolean") {
+            micActive = p.micActive;
+            btnMic.classList.toggle("active-teal", micActive);
+          }
+          if (typeof p?.captionsEnabled === "boolean") {
+            ccEnabled = p.captionsEnabled;
+            btnCc.classList.toggle("active-emerald", ccEnabled);
+            if (!ccEnabled) captionBox.classList.add("hidden");
+          }
+          if (typeof p?.captionText === "string") {
+            if (ccEnabled && p.captionText.trim()) {
+              captionBox.textContent = p.captionText.trim();
+              captionBox.classList.remove("hidden");
+            } else {
+              captionBox.classList.add("hidden");
+            }
           }
         });
       }
 
       function draw() {
-        const w = canvas.width;
-        const h = canvas.height;
-        const cx = w / 2;
-        const cy = h / 2;
-        ctx.clearRect(0, 0, w, h);
+        const m = STATES[curState] || STATES.idle;
+        const dim = canvas.width;
+        const cx = dim / 2;
+        const cy = dim / 2;
+        const outerR = dim * 0.43;
 
-        smoothLevel += (level - smoothLevel) * 0.22;
-        const speed = state === "speaking" ? 0.06 : state === "acting" ? 0.075 : state === "listening" ? 0.04 : 0.016;
-        phase += speed;
+        for (let c = 0; c < 3; c++) {
+          for (let k = 0; k < 3; k++) {
+            curRgb[c][k] += (m.rgb[c][k] - curRgb[c][k]) * 0.08;
+          }
+        }
+        smoothLevel += (level - smoothLevel) * 0.24;
+        phase += 0.018 * m.speed + smoothLevel * 0.085;
+        const energy = Math.max(m.amp, m.amp * 0.55 + smoothLevel * 1.15);
 
-        const cols = palettes[state] || palettes.idle;
-        const baseR = 88 + smoothLevel * 28;
+        ctx.clearRect(0, 0, dim, dim);
 
-        // Soft holographic outer aura
-        const aura = ctx.createRadialGradient(cx, cy, baseR * 0.3, cx, cy, baseR * 1.48);
-        aura.addColorStop(0, "rgba(236, 72, 153, 0.22)");
-        aura.addColorStop(0.55, "rgba(6, 182, 212, 0.14)");
-        aura.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = aura;
+        // Acoustic expanding rings
+        if (curState !== "stopped") {
+          for (let r = 0; r < 3; r++) {
+            const t = (phase * 0.34 + r / 3) % 1;
+            const rad = outerR * (0.68 + t * (0.28 + smoothLevel * 0.08));
+            const alpha = (1 - t) * (0.16 + smoothLevel * 0.34);
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${Math.round(curRgb[r][0])},${Math.round(curRgb[r][1])},${Math.round(curRgb[r][2])},${alpha.toFixed(3)})`;
+            ctx.lineWidth = 2 + smoothLevel * 2;
+            ctx.stroke();
+          }
+        }
+
+        // Clipped circular glass lens matching HoliHologram.tsx
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, baseR * 1.48, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(cx, cy, outerR * 0.9, 0, Math.PI * 2);
+        ctx.clip();
 
-        // 3 oscillating thin-film holographic rings
-        for (let rIdx = 0; rIdx < 3; rIdx++) {
-          ctx.save();
+        ctx.fillStyle = "rgba(13, 18, 29, 0.88)";
+        ctx.fillRect(0, 0, dim, dim);
+        ctx.globalCompositeOperation = "screen";
+
+        const pts = 90;
+        for (let i = 0; i < 3; i++) {
+          const [cr, cg, cb] = curRgb[i].map(Math.round);
+          const baseR = outerR * (0.56 - i * 0.045);
+          const rp = phase * (1 + i * 0.28) + i * 2.1;
           ctx.beginPath();
-          const pts = 96;
-          for (let i = 0; i <= pts; i++) {
-            const a = (i / pts) * Math.PI * 2;
-            const wave =
-              Math.sin(a * (3 + rIdx) + phase * (1.2 + rIdx * 0.35)) * (5 + smoothLevel * 18) +
-              Math.cos(a * 2 - phase * 0.9) * (3 + smoothLevel * 10);
-            const rad = baseR + (rIdx - 1) * 9 + wave;
-            const x = cx + Math.cos(a) * rad;
-            const y = cy + Math.sin(a) * rad;
-            if (i === 0) ctx.moveTo(x, y);
+          for (let p = 0; p <= pts; p++) {
+            const th = (p / pts) * Math.PI * 2;
+            const h1 = Math.sin(th * (3 + i) + rp) * (8 + energy * 24);
+            const h2 = Math.cos(th * (2 + i) - rp * 1.25) * (6 + energy * 16);
+            const rad = baseR + h1 + h2;
+            const x = cx + Math.cos(th) * rad;
+            const y = cy + Math.sin(th) * rad;
+            if (p === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
           ctx.closePath();
-          ctx.strokeStyle = cols[rIdx];
-          ctx.globalAlpha = 0.72 - rIdx * 0.12;
-          ctx.lineWidth = 4 - rIdx * 0.6;
+          const grad = ctx.createLinearGradient(cx - baseR, cy - baseR, cx + baseR, cy + baseR);
+          grad.addColorStop(0, `rgba(${cr},${cg},${cb},0.68)`);
+          grad.addColorStop(0.55, `rgba(${cr},${cg},${cb},0.36)`);
+          grad.addColorStop(1, `rgba(${cr},${cg},${cb},0.08)`);
+          ctx.fillStyle = grad;
+          ctx.fill();
+        }
+
+        // Silk horizontal soundwaves
+        ctx.globalCompositeOperation = "source-over";
+        for (let w = 0; w < 3; w++) {
+          const amp = (5 + energy * 28) * (1 - w * 0.2);
+          ctx.beginPath();
+          for (let x = cx - outerR * 0.9; x <= cx + outerR * 0.9; x += 3) {
+            const nx = (x - cx) / (outerR * 0.9);
+            const env = Math.pow(Math.max(0, Math.cos(nx * Math.PI * 0.5)), 1.6);
+            const y = cy + Math.sin(x * (0.03 + w * 0.01) + phase * (1.6 + w * 0.45) + w * 1.4) * amp * env;
+            if (x === cx - outerR * 0.9) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = `rgba(255,255,255,${(0.38 + smoothLevel * 0.45 - w * 0.08).toFixed(3)})`;
+          ctx.lineWidth = w === 0 ? 2.2 : 1.2;
           ctx.stroke();
-          ctx.restore();
         }
 
-        // Translucent frosted core sphere
-        const core = ctx.createRadialGradient(cx - 18, cy - 22, 8, cx, cy, baseR * 0.82);
-        core.addColorStop(0, "rgba(255, 255, 255, 0.28)");
-        core.addColorStop(0.45, "rgba(17, 24, 39, 0.68)");
-        core.addColorStop(1, "rgba(11, 14, 23, 0.85)");
-        ctx.fillStyle = core;
-        ctx.beginPath();
-        ctx.arc(cx, cy, baseR * 0.82, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Inner voice-reactive waveform ring
-        ctx.save();
-        ctx.beginPath();
-        const bars = 36;
-        for (let i = 0; i < bars; i++) {
-          const a = (i / bars) * Math.PI * 2 + phase * 0.25;
-          const amp = (state === "idle" ? 3 : 6 + smoothLevel * 26) * (0.4 + 0.6 * Math.abs(Math.sin(i * 0.9 + phase * 2.1)));
-          const r1 = baseR * 0.42;
-          const r2 = r1 + amp;
-          ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-          ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
-        }
-        ctx.strokeStyle = cols[0];
-        ctx.globalAlpha = 0.85;
-        ctx.lineWidth = 3;
-        ctx.lineCap = "round";
-        ctx.stroke();
+        // Specular sheen
+        const sheen = ctx.createRadialGradient(cx - outerR * 0.34, cy - outerR * 0.36, 8, cx, cy, outerR * 0.92);
+        sheen.addColorStop(0, "rgba(255,255,255,0.24)");
+        sheen.addColorStop(0.45, "rgba(255,255,255,0)");
+        sheen.addColorStop(1, "rgba(0,0,0,0.24)");
+        ctx.fillStyle = sheen;
+        ctx.fillRect(0, 0, dim, dim);
         ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerR * 0.9, 0, Math.PI * 2);
+        ctx.strokeStyle = m.ring;
+        ctx.lineWidth = 2 + smoothLevel * 1.5;
+        ctx.stroke();
 
         requestAnimationFrame(draw);
       }

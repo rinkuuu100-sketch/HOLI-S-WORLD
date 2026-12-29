@@ -50,7 +50,7 @@ class HoliConfig(BaseModel):
     # UI language ONLY (never restricts AI voice or conversation language)
     app_language: Literal["hi", "en"] = "en"
     live_captions_enabled: bool = True
-    hologram_overlay_enabled: bool = False
+    hologram_overlay_enabled: bool = True
     grounding_som_enabled: bool = True
 
     # Local Voice Security (100% offline on Windows x64)

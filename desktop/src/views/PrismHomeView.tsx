@@ -1,14 +1,30 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, Mic, MicOff, Play, Sparkles, Square } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Play,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Subtitles,
+  XCircle,
+} from "lucide-react";
+import { api, liveWsUrl } from "../lib/api";
+import { copy, type Lang } from "../lib/i18n";
 import { HoliHologram, HOLOGRAM_STATES, type HologramState } from "../components/HoliHologram";
-import type { Lang } from "../lib/i18n";
-import type { ParsedScreen, RunState } from "../types/holi";
+import type { ExecutionBackend, ParsedScreen, RunState } from "../types/holi";
 
 interface TranscriptItem {
   id: string;
-  role: "user" | "holi";
+  role: "user" | "holi" | "action";
   text: string;
-  state: HologramState;
+  ok?: boolean;
 }
 
 interface Props {
@@ -18,50 +34,99 @@ interface Props {
   onChangeState: (state: HologramState, caption?: string) => void;
   activeRun: RunState | null;
   parsedScreen: ParsedScreen | null;
-  onSendCommand: (text: string) => Promise<{ reply: string; matched: boolean }>;
+  defaultBackend: ExecutionBackend;
+  captionsEnabled: boolean;
+  onToggleCaptions: (next?: boolean) => void;
+  onOpenSettings: () => void;
+  onConfigChanged?: () => void;
+  onSendCommand: (text: string) => Promise<{ reply: string; matched: boolean; tool?: string | null; result?: any }>;
   onRunGoal: (goal: string) => Promise<void>;
   onScanScreen: () => Promise<void>;
   onOpenStudio: () => void;
+  onSyncOverlay: (payload: {
+    state: HologramState;
+    level: number;
+    label: string;
+    micActive: boolean;
+    captionsEnabled: boolean;
+    captionText: string;
+  }) => void;
 }
 
 const DEMO_SEQUENCE: Array<{ state: HologramState; hi: string; en: string; ms: number }> = [
-  {
-    state: "listening",
-    hi: "सुन रहा हूँ: “डिस्प्ले सेटिंग्स खोलो और हेल्थ चेक करो”",
-    en: "Listening: “Open Display Settings and check system health”",
-    ms: 1700,
-  },
-  {
-    state: "thinking",
-    hi: "प्लानिंग: सबसे सुरक्षित 3-स्टेप DAG बना रहा हूँ...",
-    en: "Thinking: Building safest 3-step DAG plan...",
-    ms: 1800,
-  },
-  {
-    state: "vision",
-    hi: "स्क्रीन स्कैन: OmniParser SoM से 7 एलिमेंट पहचान रहा हूँ...",
-    en: "Vision: Scanning 7 elements via OmniParser SoM + UIA...",
-    ms: 1900,
-  },
-  {
-    state: "acting",
-    hi: "एक्शन: सुरक्षित सैंडबॉक्स में स्टेप्स चला रहा हूँ...",
-    en: "Executing: Running verified steps in safe sandbox...",
-    ms: 1900,
-  },
-  {
-    state: "approval",
-    hi: "अनुमति: संवेदनशील बदलाव से पहले आपकी मंज़ूरी चाहिए",
-    en: "Approval: Paused before sensitive change for confirmation",
-    ms: 1800,
-  },
-  {
-    state: "done",
-    hi: "पूरा हुआ: सभी स्टेप्स SHA-256 रसीद के साथ वेरीफाइड",
-    en: "Done: All steps verified with SHA-256 receipt",
-    ms: 2200,
-  },
+  { state: "listening", hi: "सुन रहा हूँ: “डिस्प्ले सेटिंग्स खोलो और हेल्थ चेक करो”", en: "Listening: “Open Display Settings and check system health”", ms: 1600 },
+  { state: "thinking", hi: "प्लानिंग: सबसे सुरक्षित 3-स्टेप DAG बना रहा हूँ...", en: "Thinking: Building safest 3-step DAG plan...", ms: 1600 },
+  { state: "vision", hi: "स्क्रीन स्कैन: OmniParser SoM + UIA से एलिमेंट्स देख रहा हूँ...", en: "Vision: Scanning elements via OmniParser SoM + UIA...", ms: 1700 },
+  { state: "acting", hi: "एक्शन: Windows पर सुरक्षित स्टेप चला रहा हूँ...", en: "Executing: Running verified action on Windows...", ms: 1700 },
+  { state: "approval", hi: "अनुमति: संवेदनशील बदलाव से पहले आपकी मंज़ूरी चाहिए", en: "Approval: Paused before sensitive change", ms: 1600 },
+  { state: "done", hi: "पूरा हुआ: सभी स्टेप्स SHA-256 रसीद के साथ वेरीफाइड", en: "Done: Verified with SHA-256 receipt", ms: 1800 },
 ];
+
+function bytesToB64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function downsampleToPcm16kB64(input: Float32Array, inputSampleRate: number): string {
+  const targetRate = 16000;
+  let samples: Float32Array;
+  if (inputSampleRate === targetRate) {
+    samples = input;
+  } else {
+    const ratio = inputSampleRate / targetRate;
+    const outLen = Math.max(1, Math.round(input.length / ratio));
+    samples = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      samples[i] = input[Math.min(input.length - 1, Math.floor(i * ratio))];
+    }
+  }
+  const pcm = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return bytesToB64(new Uint8Array(pcm.buffer));
+}
+
+function pcm24kB64ToFloat32(b64: string): Float32Array<ArrayBuffer> {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+  const view = new DataView(bytes.buffer);
+  const count = Math.floor(len / 2);
+  const out = new Float32Array(new ArrayBuffer(count * 4));
+  for (let i = 0; i < count; i++) out[i] = view.getInt16(i * 2, true) / 32768;
+  return out;
+}
+
+function computeRms(samples: Float32Array, gain = 4.5): number {
+  let sum = 0;
+  const step = Math.max(1, Math.floor(samples.length / 256));
+  let count = 0;
+  for (let i = 0; i < samples.length; i += step) {
+    sum += samples[i] * samples[i];
+    count++;
+  }
+  return count > 0 ? Math.min(1, Math.sqrt(sum / count) * gain) : 0;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = window.setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (v) => {
+        window.clearTimeout(id);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(id);
+        reject(e);
+      }
+    );
+  });
+}
 
 export function PrismHomeView({
   lang,
@@ -70,144 +135,170 @@ export function PrismHomeView({
   onChangeState,
   activeRun,
   parsedScreen,
+  defaultBackend,
+  captionsEnabled,
+  onToggleCaptions,
+  onOpenSettings,
+  onConfigChanged,
   onSendCommand,
   onRunGoal,
   onScanScreen,
   onOpenStudio,
+  onSyncOverlay,
 }: Props) {
+  const tl = copy[lang].live;
+
+  // Live Gemini Voice settings loaded from backend
+  const [liveReady, setLiveReady] = useState(false);
+  const [liveModel, setLiveModel] = useState("gemini-live-1");
+  const [voice, setVoice] = useState("Fola");
+  const [aiLanguage, setAiLanguage] = useState("auto");
+  const [speakerVerifyEnabled, setSpeakerVerifyEnabled] = useState(false);
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
+
+  // Runtime voice session state
+  const [mode, setMode] = useState<"idle" | "gemini_live" | "quick_voice">("idle");
+  const [connecting, setConnecting] = useState(false);
+  const [connectStep, setConnectStep] = useState("");
+  const [connectElapsed, setConnectElapsed] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [shareScreen, setShareScreen] = useState(false);
+  const [speakerBadge, setSpeakerBadge] = useState("");
+  const [ttfaMs, setTtfaMs] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [diagnosing, setDiagnosing] = useState(false);
+
+  // UI state
   const [command, setCommand] = useState("");
   const [demoRunning, setDemoRunning] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [micActive, setMicActive] = useState(false);
-  const [micNotice, setMicNotice] = useState("");
   const [barLevels, setBarLevels] = useState<number[]>(() => Array(16).fill(0.08));
+  const [messages, setMessages] = useState<TranscriptItem[]>([]);
 
+  // Refs for low-latency audio loops
+  const wsRef = useRef<WebSocket | null>(null);
   const demoTimerRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const freqDataRef = useRef<Float32Array | null>(null);
+  const micCtxRef = useRef<AudioContext | null>(null);
+  const workletRef = useRef<AudioWorkletNode | null>(null);
+  const procRef = useRef<ScriptProcessorNode | null>(null);
+  const playCtxRef = useRef<AudioContext | null>(null);
+  const nextPlayTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const recognitionRef = useRef<any>(null);
+  const connectTimerRef = useRef<number | null>(null);
+  const connectTickRef = useRef<number | null>(null);
   const audioLevelRef = useRef<number>(0);
+  const freqDataRef = useRef<Float32Array | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const meterRafRef = useRef<number>(0);
+  const endRef = useRef<HTMLDivElement | null>(null);
 
-  const [messages, setMessages] = useState<TranscriptItem[]>([
-    {
-      id: "m1",
-      role: "user",
-      text: lang === "hi" ? "डिस्प्ले सेटिंग्स खोलकर स्केल चेक करो।" : "Open Display Settings and check display scale.",
-      state: "listening",
-    },
-    {
-      id: "m2",
-      role: "holi",
-      text:
-        lang === "hi"
-          ? "माइक दबाकर बोलिए — आपकी आवाज़ के साथ होलोग्राम लाइव वेव्स बनाएगा।"
-          : "Tap the mic and speak — the hologram waves react live to your voice.",
-      state: "idle",
-    },
-  ]);
+  const mutedRef = useRef(false);
+  const modeRef = useRef<"idle" | "gemini_live" | "quick_voice">("idle");
+  const connectingRef = useRef(false);
+  const liveReadyRef = useRef(false);
 
-  const stopMic = () => {
-    if (meterRafRef.current) cancelAnimationFrame(meterRafRef.current);
-    meterRafRef.current = 0;
-    if (micStreamRef.current) {
-      micStreamRef.current.getTracks().forEach((tr) => tr.stop());
-      micStreamRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-    analyserRef.current = null;
-    freqDataRef.current = null;
-    audioLevelRef.current = 0;
-    setMicActive(false);
-    setBarLevels(Array(16).fill(0.08));
-  };
+  mutedRef.current = muted;
+  modeRef.current = mode;
+  connectingRef.current = connecting;
+  liveReadyRef.current = liveReady;
 
-  const startMic = async () => {
-    stopDemo();
-    setMicNotice("");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.72;
-      source.connect(analyser);
+  const lastCaption = messages.length > 0 ? messages[messages.length - 1].text : "";
 
-      micStreamRef.current = stream;
-      audioCtxRef.current = ctx;
-      analyserRef.current = analyser;
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      const floatBins = new Float32Array(16);
-      freqDataRef.current = floatBins;
+  // Push live state + captions + RMS level to floating always-on-top holographic overlay
+  useEffect(() => {
+    const labelMap: Record<HologramState, string> = {
+      idle: "Holi • Ready",
+      listening: muted ? tl.muted : mode === "gemini_live" ? tl.listening : "Listening",
+      thinking: connecting && connectStep ? `${connectStep} (${connectElapsed}s)` : "Thinking",
+      vision: "Scanning Screen",
+      acting: "Executing",
+      approval: "Needs Approval",
+      done: "Done",
+      stopped: "Stopped",
+    };
+    onSyncOverlay({
+      state: hologramState,
+      level: audioLevelRef.current,
+      label: labelMap[hologramState] || "Holi",
+      micActive: mode !== "idle" || connecting,
+      captionsEnabled,
+      captionText: lastCaption,
+    });
+  }, [hologramState, mode, connecting, connectStep, connectElapsed, muted, captionsEnabled, lastCaption, tl, onSyncOverlay]);
 
-      setMicActive(true);
-      onChangeState(
-        "listening",
-        lang === "hi"
-          ? "माइक चालू है — कुछ बोलकर देखिए, वेव्स लाइव हिलेंगी!"
-          : "Microphone live — speak now to watch the hologram react!"
-      );
-
-      let lastUiUpdate = 0;
-      const tick = (now: number) => {
-        if (!analyserRef.current) return;
-        analyserRef.current.getByteFrequencyData(bins);
-        let sum = 0;
-        for (let i = 0; i < bins.length; i++) sum += bins[i];
-        const avg = sum / (bins.length * 255);
-        const boosted = Math.min(1, avg * 3.1);
-        audioLevelRef.current = boosted;
-
-        const step = Math.max(1, Math.floor(bins.length / 16));
-        for (let i = 0; i < 16; i++) {
-          floatBins[i] = Math.min(1, (bins[i * step] / 255) * 1.45);
-        }
-
-        if (now - lastUiUpdate > 55) {
-          lastUiUpdate = now;
-          setBarLevels(Array.from(floatBins, (v) => Math.max(0.08, v)));
-        }
-        meterRafRef.current = requestAnimationFrame(tick);
-      };
-      meterRafRef.current = requestAnimationFrame(tick);
-    } catch {
-      setMicActive(false);
-      setMicNotice(
-        lang === "hi"
-          ? "ब्राउज़र ने माइक की अनुमति नहीं दी — एड्रेस बार में Allow Microphone करके फिर दबाएँ।"
-          : "Microphone permission blocked — allow microphone access in your browser and try again."
-      );
-      onChangeState(
-        "listening",
-        lang === "hi"
-          ? "माइक अनुमति नहीं मिली (प्रीव्यू वेव चल रही है)"
-          : "No mic access yet — previewing wave motion"
-      );
-    }
-  };
-
-  const toggleMic = () => {
-    if (micActive) {
-      stopMic();
-      onChangeState("idle");
-    } else {
-      startMic();
-    }
+  const loadLiveCfg = () => {
+    api
+      .liveConfig()
+      .then((cfg) => {
+        setLiveReady(cfg.gemini_live_ready);
+        if (cfg.model) setLiveModel(cfg.model);
+        if (cfg.default_voice) setVoice(cfg.default_voice);
+        if (cfg.default_language) setAiLanguage(cfg.default_language);
+        if (typeof cfg.speaker_verification_enabled === "boolean") setSpeakerVerifyEnabled(cfg.speaker_verification_enabled);
+        if (typeof cfg.wake_word_enabled === "boolean") setWakeWordEnabled(cfg.wake_word_enabled);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
+    loadLiveCfg();
+    const unsubKey = (window as any).holiDesktop?.onToggleVoice?.(() => {
+      handleToggleTalk();
+    });
+    const unsubOverlay = (window as any).holiDesktop?.onOverlayAction?.((action: string) => {
+      if (action === "toggle-voice") handleToggleTalk();
+      else if (action === "toggle-captions") onToggleCaptions();
+    });
     return () => {
-      if (demoTimerRef.current) window.clearTimeout(demoTimerRef.current);
-      stopMic();
+      unsubKey?.();
+      unsubOverlay?.();
+      stopAllVoice();
+      stopDemo();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (captionsEnabled) {
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, captionsEnabled]);
+
+  const pushMsg = (role: TranscriptItem["role"], text: string, ok?: boolean) => {
+    setMessages((prev) => [
+      ...prev.slice(-30),
+      { id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role, text, ok },
+    ]);
+  };
+
+  const appendStreamingTranscript = (tid: string, role: "user" | "holi", delta: string) => {
+    if (!delta) return;
+    const key = tid ? `tr_${role}_${tid}` : "";
+    setMessages((prev) => {
+      if (key) {
+        const idx = prev.findIndex((m) => m.id === key);
+        if (idx >= 0) {
+          const copyArr = [...prev];
+          copyArr[idx] = { ...copyArr[idx], text: copyArr[idx].text + delta };
+          return copyArr;
+        }
+      }
+      return [...prev.slice(-30), { id: key || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role, text: delta }];
+    });
+  };
+
+  const clearConnectTimers = () => {
+    if (connectTimerRef.current !== null) {
+      window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+    if (connectTickRef.current !== null) {
+      window.clearInterval(connectTickRef.current);
+      connectTickRef.current = null;
+    }
+  };
 
   const stopDemo = () => {
     if (demoTimerRef.current) window.clearTimeout(demoTimerRef.current);
@@ -215,8 +306,425 @@ export function PrismHomeView({
     setDemoRunning(false);
   };
 
+  const ensurePlaybackCtx = () => {
+    if (!playCtxRef.current || playCtxRef.current.state === "closed") {
+      playCtxRef.current = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
+      nextPlayTimeRef.current = playCtxRef.current.currentTime;
+    }
+    if (playCtxRef.current.state === "suspended") {
+      playCtxRef.current.resume().catch(() => {});
+    }
+    return playCtxRef.current;
+  };
+
+  const flushPlayback = () => {
+    for (const src of activeSourcesRef.current) {
+      try {
+        src.stop();
+      } catch {}
+    }
+    activeSourcesRef.current = [];
+    if (playCtxRef.current) nextPlayTimeRef.current = playCtxRef.current.currentTime;
+  };
+
+  const enqueuePcm24k = (b64: string) => {
+    const ctx = ensurePlaybackCtx();
+    const floatData = pcm24kB64ToFloat32(b64);
+    const rms = computeRms(floatData, 4.8);
+    audioLevelRef.current = rms;
+    setBarLevels((prev) => prev.map((_, i) => Math.max(0.12, Math.min(1, rms * (0.65 + 0.6 * Math.abs(Math.sin(Date.now() / 90 + i)))))));
+
+    const buffer = ctx.createBuffer(1, floatData.length, 24000);
+    buffer.copyToChannel(floatData, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    const now = ctx.currentTime;
+    if (nextPlayTimeRef.current < now || nextPlayTimeRef.current - now > 1.2) {
+      nextPlayTimeRef.current = now + 0.005;
+    }
+    src.start(nextPlayTimeRef.current);
+    nextPlayTimeRef.current += buffer.duration;
+    activeSourcesRef.current.push(src);
+    src.onended = () => {
+      activeSourcesRef.current = activeSourcesRef.current.filter((x) => x !== src);
+      if (activeSourcesRef.current.length === 0 && modeRef.current === "gemini_live") {
+        audioLevelRef.current = 0;
+        onChangeState("listening", lang === "hi" ? "सुन रही हूँ — बोलिए" : "Listening — go ahead");
+      }
+    };
+  };
+
+  const speakBrowser = (text: string) => {
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      if (aiLanguage && aiLanguage !== "auto") u.lang = aiLanguage;
+      u.rate = 1.05;
+      onChangeState("acting", text);
+      u.onend = () => onChangeState(modeRef.current !== "idle" ? "listening" : "idle");
+      window.speechSynthesis.speak(u);
+    } catch {
+      onChangeState(modeRef.current !== "idle" ? "listening" : "idle");
+    }
+  };
+
+  const stopAllVoice = () => {
+    clearConnectTimers();
+    if (meterRafRef.current) cancelAnimationFrame(meterRafRef.current);
+    meterRafRef.current = 0;
+    flushPlayback();
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
+    if (wsRef.current) {
+      const old = wsRef.current;
+      wsRef.current = null;
+      old.onclose = null;
+      old.onerror = null;
+      old.onmessage = null;
+      try {
+        if (old.readyState === WebSocket.OPEN) old.send(JSON.stringify({ type: "stop" }));
+      } catch {}
+      try {
+        old.close();
+      } catch {}
+    }
+    if (workletRef.current) {
+      try {
+        workletRef.current.disconnect();
+      } catch {}
+      workletRef.current = null;
+    }
+    if (procRef.current) {
+      try {
+        procRef.current.disconnect();
+      } catch {}
+      procRef.current = null;
+    }
+    analyserRef.current = null;
+    freqDataRef.current = null;
+    if (micCtxRef.current) {
+      try {
+        micCtxRef.current.close();
+      } catch {}
+      micCtxRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      micStreamRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+    audioLevelRef.current = 0;
+    setBarLevels(Array(16).fill(0.08));
+    setConnecting(false);
+    setConnectStep("");
+    setConnectElapsed(0);
+    setMode("idle");
+    setSpeakerBadge("");
+    onChangeState("idle");
+  };
+
+  const startAnalyserMeter = (audioCtx: AudioContext, source: MediaStreamAudioSourceNode) => {
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.72;
+    source.connect(analyser);
+    analyserRef.current = analyser;
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    const floatBins = new Float32Array(16);
+    freqDataRef.current = floatBins;
+
+    let lastUi = 0;
+    const tick = (now: number) => {
+      if (!analyserRef.current) return;
+      analyserRef.current.getByteFrequencyData(bins);
+      let sum = 0;
+      for (let i = 0; i < bins.length; i++) sum += bins[i];
+      const avg = sum / (bins.length * 255);
+      if (activeSourcesRef.current.length === 0) {
+        audioLevelRef.current = Math.min(1, avg * 3.1);
+      }
+      const step = Math.max(1, Math.floor(bins.length / 16));
+      for (let i = 0; i < 16; i++) {
+        floatBins[i] = Math.min(1, (bins[i * step] / 255) * 1.45);
+      }
+      if (now - lastUi > 55 && activeSourcesRef.current.length === 0) {
+        lastUi = now;
+        setBarLevels(Array.from(floatBins, (v) => Math.max(0.08, v)));
+      }
+      meterRafRef.current = requestAnimationFrame(tick);
+    };
+    meterRafRef.current = requestAnimationFrame(tick);
+  };
+
+  const startGeminiLive = async () => {
+    stopDemo();
+    if (connectingRef.current || modeRef.current !== "idle") {
+      stopAllVoice();
+      return;
+    }
+    setErrorMsg("");
+    setTtfaMs(null);
+    setConnectElapsed(0);
+    setConnecting(true);
+    setConnectStep(lang === "hi" ? "माइक शुरू हो रहा है..." : "Requesting mic...");
+    onChangeState("thinking", lang === "hi" ? "माइक और Gemini सेशन जुड़ रहा है..." : "Connecting mic & Gemini Live...");
+    ensurePlaybackCtx();
+
+    const startedAt = Date.now();
+    clearConnectTimers();
+    connectTickRef.current = window.setInterval(() => {
+      setConnectElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+
+    let gotReady = false;
+    let sawServerError = false;
+
+    try {
+      const stream = await withTimeout(
+        navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+        }),
+        10000,
+        "Microphone permission"
+      );
+      micStreamRef.current = stream;
+
+      setConnectStep(lang === "hi" ? "Holi बैकएंड से कनेक्ट..." : "Connecting to Holi...");
+      const ws = new WebSocket(
+        liveWsUrl({
+          voice,
+          language: aiLanguage,
+          backend: defaultBackend,
+          screen: shareScreen,
+          model: liveModel,
+          speakerVerify: speakerVerifyEnabled,
+          wakeWord: wakeWordEnabled,
+        })
+      );
+      wsRef.current = ws;
+
+      connectTimerRef.current = window.setTimeout(() => {
+        if (!gotReady) {
+          setErrorMsg(
+            lang === "hi"
+              ? "कनेक्ट टाइमआउट (25s)। नीचे 'Diagnose' दबाकर सटीक कारण देखें।"
+              : "Connection timed out after 25s. Click 'Diagnose' below to see the exact error."
+          );
+          stopAllVoice();
+        }
+      }, 25000);
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "status" && msg.status === "creating_session") {
+            const label = lang === "hi" ? "Gemini सेशन बन रहा है..." : "Creating Gemini session...";
+            setConnectStep(label);
+            onChangeState("thinking", label);
+          } else if (msg.type === "session_starting") {
+            const label = msg.message || (lang === "hi" ? "लाइव ऑडियो स्ट्रीम खुल रही है..." : "Opening live audio stream...");
+            setConnectStep(label);
+            onChangeState("thinking", label);
+          } else if (msg.type === "ready") {
+            gotReady = true;
+            clearConnectTimers();
+            setConnecting(false);
+            setConnectStep("");
+            setMode("gemini_live");
+            onChangeState("listening", lang === "hi" ? "सुन रही हूँ — कुछ भी बोलिए!" : "Listening — speak in any language!");
+            if (wakeWordEnabled) setSpeakerBadge(tl.wakeWaiting);
+          } else if (msg.type === "audio") {
+            onChangeState("acting", lang === "hi" ? "बोल रही हूँ..." : "Speaking...");
+            enqueuePcm24k(msg.data);
+          } else if (msg.type === "ttfa" && typeof msg.ms === "number") {
+            setTtfaMs(msg.ms);
+          } else if (msg.type === "interrupted") {
+            flushPlayback();
+            audioLevelRef.current = 0;
+            onChangeState("listening");
+          } else if (msg.type === "transcript" && msg.text) {
+            appendStreamingTranscript(msg.transcript_id || "", msg.source === "user" ? "user" : "holi", msg.text);
+          } else if (msg.type === "wake_detected") {
+            setSpeakerBadge(`Wake: ${msg.word} (${Math.round((msg.score || 0) * 100)}%)`);
+          } else if (msg.type === "speaker_verify") {
+            setSpeakerBadge(
+              msg.verified
+                ? `${tl.ownerLocked} (${Math.round((msg.score || 0) * 100)}%)`
+                : `${tl.otherVoiceIgnored} (${Math.round((msg.score || 0) * 100)}%)`
+            );
+          } else if (msg.type === "status" && msg.status === "reconnecting") {
+            onChangeState("thinking", "Reconnecting...");
+          } else if (msg.type === "tool_start") {
+            onChangeState("vision", `${msg.name}...`);
+          } else if (msg.type === "tool_result") {
+            pushMsg("action", `${msg.name}: ${msg.result?.message || msg.result?.error || "done"}`, Boolean(msg.result?.ok));
+            onChangeState(msg.result?.ok ? "done" : "approval", msg.result?.message || msg.result?.error);
+            setTimeout(() => {
+              if (modeRef.current === "gemini_live") onChangeState("listening");
+            }, 900);
+          } else if (msg.type === "error") {
+            sawServerError = true;
+            clearConnectTimers();
+            setErrorMsg(msg.message || "Live voice error");
+            stopAllVoice();
+          }
+        } catch {}
+      };
+
+      ws.onerror = async () => {
+        if (sawServerError) return;
+        clearConnectTimers();
+        try {
+          await api.status();
+          setErrorMsg("Live WebSocket error. Click Diagnose or check Settings.");
+        } catch {
+          setErrorMsg("Local Holi backend (127.0.0.1:8765) is not responding.");
+        }
+        stopAllVoice();
+      };
+
+      ws.onclose = (ev) => {
+        clearConnectTimers();
+        if (!gotReady && !sawServerError && connectingRef.current) {
+          setErrorMsg(
+            `Live connection closed before ready (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ""}).`
+          );
+          stopAllVoice();
+          return;
+        }
+        if (modeRef.current === "gemini_live" || connectingRef.current) {
+          stopAllVoice();
+        }
+      };
+
+      const audioCtx = new AudioContext({ latencyHint: "interactive" });
+      if (audioCtx.state === "suspended") {
+        await withTimeout(audioCtx.resume(), 1500, "AudioContext resume").catch(() => {});
+      }
+      micCtxRef.current = audioCtx;
+      const source = audioCtx.createMediaStreamSource(stream);
+      startAnalyserMeter(audioCtx, source);
+
+      try {
+        await withTimeout(audioCtx.audioWorklet.addModule("./pcm-worklet.js"), 1500, "AudioWorklet load");
+        if (wsRef.current !== ws) return;
+        const worklet = new AudioWorkletNode(audioCtx, "holi-pcm-capture");
+        workletRef.current = worklet;
+        worklet.port.onmessage = (ev) => {
+          if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+          const { pcm } = ev.data as { pcm: ArrayBuffer; rms: number };
+          ws.send(JSON.stringify({ type: "audio", data: bytesToB64(new Uint8Array(pcm)) }));
+        };
+        source.connect(worklet);
+        worklet.connect(audioCtx.destination);
+      } catch {
+        if (wsRef.current !== ws) return;
+        const processor = audioCtx.createScriptProcessor(1024, 1, 1);
+        procRef.current = processor;
+        processor.onaudioprocess = (e) => {
+          if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+          const input = e.inputBuffer.getChannelData(0);
+          ws.send(JSON.stringify({ type: "audio", data: downsampleToPcm16kB64(input, audioCtx.sampleRate) }));
+        };
+        source.connect(processor);
+        processor.connect(audioCtx.destination);
+      }
+    } catch (err: any) {
+      clearConnectTimers();
+      setErrorMsg(`Mic/Connect error: ${err?.message || err}`);
+      stopAllVoice();
+    }
+  };
+
+  const startQuickVoice = () => {
+    stopDemo();
+    setErrorMsg("");
+    ensurePlaybackCtx();
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setErrorMsg(tl.addKeyBanner);
+      return;
+    }
+    const rec = new SR();
+    rec.lang = aiLanguage === "auto" ? "en-IN" : aiLanguage;
+    rec.continuous = true;
+    rec.interimResults = false;
+    recognitionRef.current = rec;
+    setMode("quick_voice");
+    onChangeState("listening", lang === "hi" ? "Quick Voice चालू है — बोलिए!" : "Quick Voice active — speak now!");
+
+    rec.onresult = async (ev: any) => {
+      const spoken = String(ev.results[ev.results.length - 1][0].transcript || "").trim();
+      if (!spoken) return;
+      pushMsg("user", spoken);
+      onChangeState("thinking", spoken);
+      try {
+        const res = await onSendCommand(spoken);
+        if (res.matched && res.tool) {
+          pushMsg("action", `${res.tool}: ${res.result?.message || "done"}`, Boolean(res.result?.ok));
+        }
+        pushMsg("holi", res.reply);
+        speakBrowser(res.reply);
+      } catch (e: any) {
+        setErrorMsg(String(e?.message || e));
+        onChangeState("listening");
+      }
+    };
+    rec.onerror = (ev: any) => {
+      if (ev.error === "network" || ev.error === "not-allowed") {
+        setErrorMsg(`Quick Voice error: ${ev.error}`);
+      }
+    };
+    rec.onend = () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.start();
+        } catch {}
+      }
+    };
+    rec.start();
+  };
+
+  const handleToggleTalk = () => {
+    if (modeRef.current !== "idle" || connectingRef.current) stopAllVoice();
+    else if (liveReadyRef.current) startGeminiLive();
+    else startQuickVoice();
+  };
+
+  const toggleScreen = () => {
+    const next = !shareScreen;
+    setShareScreen(next);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "toggle_screen", enabled: next }));
+    }
+    if (next) onChangeState("vision", lang === "hi" ? "स्क्रीन शेयरिंग ON है" : "Live screen vision enabled");
+  };
+
+  const runDiagnose = async () => {
+    setDiagnosing(true);
+    try {
+      const res = await api.liveDiagnose();
+      if (res.ok) {
+        setErrorMsg(`✓ Diagnose OK: ${res.message || "Session ready"} (${res.model || liveModel})`);
+      } else {
+        setErrorMsg(`✕ Diagnose [${res.step}]: ${res.error || "failed"}`);
+      }
+    } catch (e: any) {
+      setErrorMsg(`✕ Diagnose error: ${e?.message || e}`);
+    } finally {
+      setDiagnosing(false);
+    }
+  };
+
   const runDemoSequence = () => {
-    if (micActive) stopMic();
+    if (mode !== "idle" || connecting) stopAllVoice();
     if (demoRunning) {
       stopDemo();
       onChangeState("idle");
@@ -242,16 +750,22 @@ export function PrismHomeView({
     const text = command.trim();
     if (!text || busy) return;
     stopDemo();
-    if (micActive) stopMic();
-    setBusy(true);
     setCommand("");
-    setMessages((prev) => [...prev.slice(-6), { id: `u_${Date.now()}`, role: "user", text, state: "listening" }]);
+    pushMsg("user", text);
+
+    if (mode === "gemini_live" && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "text", text, mode: "immediate" }));
+      return;
+    }
+
+    setBusy(true);
     try {
       onChangeState("thinking", lang === "hi" ? `समझ रहा हूँ: “${text}”` : `Thinking about: “${text}”`);
       const res = await onSendCommand(text);
       if (res.matched) {
+        if (res.tool) pushMsg("action", `${res.tool}: ${res.result?.message || "done"}`, Boolean(res.result?.ok));
         onChangeState("acting", res.reply);
-        setMessages((prev) => [...prev.slice(-6), { id: `h_${Date.now()}`, role: "holi", text: res.reply, state: "acting" }]);
+        pushMsg("holi", res.reply);
         setTimeout(() => onChangeState("done", res.reply), 850);
       } else {
         onChangeState("vision", lang === "hi" ? "स्क्रीन संदर्भ व DAG प्लान तैयार कर रहा हूँ..." : "Inspecting screen & planning DAG...");
@@ -259,9 +773,9 @@ export function PrismHomeView({
         await onRunGoal(text);
         const reply =
           lang === "hi"
-            ? `सैंडबॉक्स DAG प्लान पूरा हुआ: “${text.slice(0, 42)}”`
-            : `Sandbox DAG plan completed for “${text.slice(0, 42)}”`;
-        setMessages((prev) => [...prev.slice(-6), { id: `h_${Date.now()}`, role: "holi", text: reply, state: "done" }]);
+            ? `टास्क पूरा हुआ: “${text.slice(0, 42)}”`
+            : `Task completed for “${text.slice(0, 42)}”`;
+        pushMsg("holi", reply);
         onChangeState("done", reply);
       }
     } finally {
@@ -299,58 +813,129 @@ export function PrismHomeView({
         ];
 
   const activeSwatch = HOLOGRAM_STATES.find((s) => s.id === hologramState)?.swatch ?? "#0D9488";
+  const micActive = mode !== "idle";
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Left Dominant Liquid Glass Hologram Chamber */}
+      {/* Left Dominant Liquid Glass Hologram Chamber (IS the real Gemini Live Voice UI!) */}
       <section className="liquid-glass flex flex-col items-center justify-between rounded-3xl p-6 lg:col-span-7">
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs opacity-80">
-          <span>
-            {micActive
-              ? lang === "hi"
-                ? "लाइव माइक सक्रिय — आपकी आवाज़ से वेव्स चल रही हैं"
-                : "Live Microphone Active — reacting to your voice"
-              : lang === "hi"
-                ? "कलर-कोडेड लिक्विड होलोग्राम"
-                : "Color-Coded Liquid Hologram"}
-          </span>
-          <div className="flex items-center gap-2">
+        {!liveReady && (
+          <button
+            type="button"
+            onClick={() => {
+              onConfigChanged?.();
+              onOpenSettings();
+            }}
+            className="mb-3 flex w-full items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-left text-xs text-amber-200 transition hover:bg-amber-500/15"
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <KeyRound className="h-4 w-4 text-amber-300" />
+              {tl.addKeyBanner}
+            </span>
+          </button>
+        )}
+
+        {/* Top Live Controls Row */}
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs opacity-90">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              {connecting
+                ? `${connectStep || tl.connecting} (${connectElapsed}s)`
+                : micActive
+                  ? `${liveReady ? voice : "Quick Voice"} · ${defaultBackend === "local_windows" ? "Live PC" : "Sandbox"}`
+                  : lang === "hi"
+                    ? "कलर-कोडेड लिक्विड होलोग्राम"
+                    : "Color-Coded Liquid Hologram"}
+            </span>
+            {ttfaMs !== null && mode === "gemini_live" && (
+              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                {tl.ttfaLabel}: {ttfaMs}ms
+              </span>
+            )}
+            {speakerBadge && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-200">
+                <ShieldCheck className="h-3 w-3" /> {speakerBadge}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {connecting ? (
+              <button
+                type="button"
+                onClick={stopAllVoice}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-500"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                {lang === "hi" ? "रद्द करें" : "Cancel"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleToggleTalk}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                  micActive
+                    ? "border-rose-400/60 bg-rose-600 text-white shadow-lg shadow-rose-600/25"
+                    : "holi-gradient-bg border-white/25 text-white shadow-lg shadow-pink-500/20"
+                }`}
+              >
+                {micActive ? <PhoneOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                {micActive ? tl.endCall : tl.startTalking}
+              </button>
+            )}
+
+            {micActive && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMuted((m) => !m)}
+                  title={muted ? tl.unmute : tl.mute}
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+                    muted ? "border-amber-500/60 bg-amber-500/20 text-amber-200" : "liquid-glass-subtle"
+                  }`}
+                >
+                  {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleScreen}
+                  title={shareScreen ? tl.screenOn : tl.screen}
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+                    shareScreen ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200" : "liquid-glass-subtle"
+                  }`}
+                >
+                  {shareScreen ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                </button>
+              </>
+            )}
+
             <button
               type="button"
-              onClick={toggleMic}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
-                micActive
-                  ? "border-teal-400/60 bg-teal-600 text-white shadow-lg shadow-teal-600/25"
-                  : "liquid-glass-subtle hover:opacity-100"
+              onClick={() => onToggleCaptions()}
+              title={captionsEnabled ? tl.captionsOn : tl.captionsOff}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                captionsEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-200"
+                  : "liquid-glass-subtle opacity-70"
               }`}
             >
-              {micActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              {micActive
-                ? lang === "hi"
-                  ? "माइक बंद करें"
-                  : "Stop Mic"
-                : lang === "hi"
-                  ? "माइक चालू करें"
-                  : "Start Mic"}
+              <Subtitles className="h-3.5 w-3.5" />
+              CC
             </button>
+
             <button
               type="button"
               onClick={runDemoSequence}
-              className="liquid-glass-subtle inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap transition hover:opacity-100"
+              className="liquid-glass-subtle inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition hover:opacity-100"
             >
               {demoRunning ? <Square className="h-3 w-3 text-rose-400" /> : <Play className="h-3 w-3" />}
-              {demoRunning
-                ? lang === "hi"
-                  ? "डेमो रोकें"
-                  : "Stop Demo"
-                : lang === "hi"
-                  ? "रंग डेमो"
-                  : "Color Demo"}
+              {demoRunning ? (lang === "hi" ? "रोकें" : "Stop") : lang === "hi" ? "डेमो" : "Demo"}
             </button>
           </div>
         </div>
 
-        <div className="my-5 flex flex-1 flex-col items-center justify-center">
+        {/* Center 8-State Audio-Reactive Liquid Hologram Orb */}
+        <div className="my-4 flex flex-1 flex-col items-center justify-center">
           <HoliHologram
             state={hologramState}
             caption={hologramCaption}
@@ -358,8 +943,8 @@ export function PrismHomeView({
             size="lg"
             freqRef={freqDataRef}
             audioLevelRef={audioLevelRef}
-            micActive={micActive}
-            onClick={toggleMic}
+            micActive={micActive || connecting}
+            onClick={handleToggleTalk}
           />
 
           {/* 16-bar live voice equalizer */}
@@ -377,10 +962,18 @@ export function PrismHomeView({
             ))}
           </div>
 
-          {micNotice && (
-            <p className="mt-2 max-w-md text-center text-xs text-amber-500 dark:text-amber-300">
-              {micNotice}
-            </p>
+          {errorMsg && (
+            <div className="mt-3 flex max-w-md flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+              <span className="min-w-0 flex-1 break-words">{errorMsg}</span>
+              <button
+                type="button"
+                disabled={diagnosing}
+                onClick={runDiagnose}
+                className="shrink-0 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
+              >
+                {diagnosing ? "Testing..." : "Diagnose"}
+              </button>
+            </div>
           )}
         </div>
 
@@ -400,7 +993,6 @@ export function PrismHomeView({
                   type="button"
                   onClick={() => {
                     stopDemo();
-                    if (s.id !== "listening" && micActive) stopMic();
                     onChangeState(s.id, lang === "hi" ? s.whyHi : s.whyEn);
                   }}
                   className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
@@ -481,10 +1073,9 @@ export function PrismHomeView({
               type="button"
               onClick={async () => {
                 stopDemo();
-                if (micActive) stopMic();
                 onChangeState("vision", lang === "hi" ? "स्क्रीन के सभी UI एलिमेंट्स स्कैन हो रहे हैं..." : "Scanning all visible UI elements...");
                 await onScanScreen();
-                setTimeout(() => onChangeState("done", lang === "hi" ? "7 एलिमेंट्स पहचाने गए" : "7 elements grounded"), 700);
+                setTimeout(() => onChangeState("done"), 700);
               }}
               className="liquid-glass-subtle mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium hover:opacity-100"
             >
@@ -493,22 +1084,55 @@ export function PrismHomeView({
           </div>
         </div>
 
-        {/* Live Conversation + Floating Glass Command Input */}
+        {/* Live Conversation / Captions + Floating Glass Command Input */}
         <div className="liquid-glass flex flex-1 flex-col justify-between rounded-3xl p-5">
           <div>
-            <h3 className="mb-3 text-xs font-semibold opacity-75">
-              {lang === "hi" ? "लाइव संवाद" : "Live Conversation"}
-            </h3>
-            <div className="max-h-36 space-y-2.5 overflow-y-auto pr-1 text-sm">
-              {messages.map((m) => (
-                <div key={m.id} className="flex items-baseline justify-between gap-3">
-                  <p className={m.role === "user" ? "font-medium" : "opacity-75"}>{m.text}</p>
-                  <span className="shrink-0 text-[11px] opacity-55">
-                    {m.role === "user" ? (lang === "hi" ? "आप" : "You") : "होली"}
-                  </span>
-                </div>
-              ))}
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-xs font-semibold opacity-75">
+                {lang === "hi" ? "लाइव संवाद और कैप्शन" : "Live Conversation & Captions"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => onToggleCaptions()}
+                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                  captionsEnabled ? "bg-emerald-500/20 text-emerald-300" : "opacity-60 hover:opacity-100"
+                }`}
+              >
+                {captionsEnabled ? "CC ON" : "CC OFF"}
+              </button>
             </div>
+
+            {captionsEnabled ? (
+              <div className="max-h-40 space-y-2 overflow-y-auto pr-1 text-xs">
+                {messages.length === 0 ? (
+                  <p className="py-4 text-center opacity-55">{tl.emptyHint}</p>
+                ) : (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`rounded-xl px-2.5 py-1.5 leading-relaxed ${
+                        m.role === "user"
+                          ? "ml-6 bg-cyan-500/15"
+                          : m.role === "action"
+                            ? "flex items-center gap-1.5 bg-emerald-500/12 font-mono text-[11px]"
+                            : "mr-6 bg-white/10"
+                      }`}
+                    >
+                      {m.role === "action" &&
+                        (m.ok === false ? (
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        ))}
+                      <span>{m.text}</span>
+                    </div>
+                  ))
+                )}
+                <div ref={endRef} />
+              </div>
+            ) : (
+              <p className="py-4 text-center text-xs opacity-55">{tl.captionsHidden}</p>
+            )}
           </div>
 
           <form
@@ -517,12 +1141,10 @@ export function PrismHomeView({
           >
             <button
               type="button"
-              onClick={toggleMic}
-              title={micActive ? (lang === "hi" ? "माइक बंद करें" : "Stop microphone") : (lang === "hi" ? "माइक चालू करें" : "Start microphone")}
+              onClick={handleToggleTalk}
+              title={micActive ? tl.endCall : tl.startTalking}
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
-                micActive
-                  ? "bg-teal-600 text-white shadow-md shadow-teal-600/30"
-                  : "hover:bg-white/10"
+                micActive ? "bg-teal-600 text-white shadow-md shadow-teal-600/30" : "hover:bg-white/10"
               }`}
             >
               {micActive ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}

@@ -37,15 +37,18 @@ async function waitForBackend(timeoutMs = 12000) {
 }
 
 function createOverlayWindow() {
-  if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.show();
+    return overlayWindow;
+  }
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width, height } = primaryDisplay.workAreaSize;
 
   overlayWindow = new BrowserWindow({
-    width: 210,
-    height: 215,
-    x: Math.max(0, width - 235),
-    y: Math.max(0, height - 240),
+    width: 280,
+    height: 335,
+    x: Math.max(0, width - 300),
+    y: Math.max(0, height - 360),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -67,13 +70,25 @@ function createOverlayWindow() {
   return overlayWindow;
 }
 
+function showMainWindow(maximize = false) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  if (maximize && !mainWindow.isMaximized()) {
+    mainWindow.maximize();
+  }
+  mainWindow.focus();
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: COMPACT_SIZE.width,
     height: COMPACT_SIZE.height,
-    minWidth: 380,
-    minHeight: 520,
-    backgroundColor: "#0B0D14",
+    minWidth: 420,
+    minHeight: 560,
+    backgroundColor: "#090d14",
     title: "Holi (होली)",
     autoHideMenuBar: true,
     alwaysOnTop: isPinned,
@@ -123,22 +138,23 @@ app.whenReady().then(async () => {
     await waitForBackend(12000);
   }
   createWindow();
+  // Auto-pop up floating Liquid Glass holographic overlay on launch
+  createOverlayWindow();
 
   globalShortcut.register("Alt+Space", () => {
     if (!mainWindow) return;
     if (mainWindow.isVisible() && mainWindow.isFocused()) {
       mainWindow.hide();
     } else {
-      mainWindow.show();
-      mainWindow.focus();
+      showMainWindow(false);
     }
   });
 
   globalShortcut.register("CommandOrControl+Shift+Space", () => {
-    if (!mainWindow) return;
-    mainWindow.show();
-    mainWindow.focus();
-    mainWindow.webContents.send("holi:toggle-voice");
+    showMainWindow(false);
+    if (mainWindow) {
+      mainWindow.webContents.send("holi:toggle-voice");
+    }
   });
 
   globalShortcut.register("Alt+Shift+Q", () => {
@@ -184,6 +200,25 @@ app.whenReady().then(async () => {
   ipcMain.on("holi:overlay-state", (_ev, payload) => {
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.webContents.send("holi:overlay-state", payload);
+    }
+  });
+
+  // Two-way controls clicked directly inside the floating holographic overlay
+  ipcMain.on("holi:overlay-action", (_ev, action) => {
+    if (action === "open-main") {
+      showMainWindow(true);
+      if (mainWindow) mainWindow.webContents.send("holi:overlay-action", "open-main");
+    } else if (action === "open-settings") {
+      showMainWindow(false);
+      if (mainWindow) mainWindow.webContents.send("holi:overlay-action", "open-settings");
+    } else if (action === "hide-overlay") {
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.close();
+        overlayWindow = null;
+      }
+      if (mainWindow) mainWindow.webContents.send("holi:overlay-action", "hide-overlay");
+    } else if (action === "toggle-voice" || action === "toggle-captions") {
+      if (mainWindow) mainWindow.webContents.send("holi:overlay-action", action);
     }
   });
 

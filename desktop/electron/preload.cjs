@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld("holiDesktop", {
   togglePin: () => ipcRenderer.invoke("holi:toggle-pin"),
   setOverlay: (enabled) => ipcRenderer.invoke("holi:set-overlay", Boolean(enabled)),
   sendOverlayState: (payload) => ipcRenderer.send("holi:overlay-state", payload),
+  onOverlayAction: (cb) => {
+    const handler = (_ev, action) => cb(action);
+    ipcRenderer.on("holi:overlay-action", handler);
+    return () => ipcRenderer.removeListener("holi:overlay-action", handler);
+  },
   onEmergencyStop: (cb) => {
     const handler = () => cb();
     ipcRenderer.on("holi:emergency-stop", handler);
