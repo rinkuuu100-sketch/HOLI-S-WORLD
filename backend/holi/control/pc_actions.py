@@ -1455,7 +1455,7 @@ class LivePCActionExecutor:
 
 
 async def _generate_gemini_image(api_key: str, prompt: str, aspect_ratio: str = "1:1") -> dict[str, Any]:
-    """Generate an image via Gemini Interactions API (gemini-nano-banana-2.1, fallback gemini-3.1-flash-image)."""
+    """Generate an image via Gemini Interactions API (Api-Revision: 2026-05-20, response_format schema)."""
     import httpx
 
     headers = {
@@ -1463,8 +1463,9 @@ async def _generate_gemini_image(api_key: str, prompt: str, aspect_ratio: str = 
         "Content-Type": "application/json",
         "Api-Revision": "2026-05-20",
     }
-    models = ("gemini-nano-banana-2.1", "gemini-3.1-flash-image")
+    models = ("gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image")
     last_err = "Image generation failed"
+    saw_quota_or_billing = False
     async with httpx.AsyncClient(timeout=60.0) as client:
         for mdl in models:
             try:
@@ -1472,18 +1473,27 @@ async def _generate_gemini_image(api_key: str, prompt: str, aspect_ratio: str = 
                     "model": mdl,
                     "input": [{"type": "text", "text": prompt}],
                 }
+                # Api-Revision 2026-05-20 removed generation_config.image_config -> use response_format
                 if aspect_ratio and aspect_ratio in {"1:1", "16:9", "9:16", "4:3", "3:4"}:
-                    body["generation_config"] = {"image_config": {"aspect_ratio": aspect_ratio}}
+                    body["response_format"] = {
+                        "type": "image",
+                        "aspect_ratio": aspect_ratio,
+                        "image_size": "1K",
+                    }
                 resp = await client.post(
                     "https://generativelanguage.googleapis.com/v1beta/interactions",
                     headers=headers,
                     json=body,
                 )
                 if resp.status_code >= 400:
-                    last_err = f"HTTP {resp.status_code} ({mdl}): {resp.text[:220]}"
+                    txt = resp.text[:280]
+                    low = txt.lower()
+                    if resp.status_code == 429 or "resource_exhausted" in low or "billing" in low or "limit: 0" in low or "free tier" in low:
+                        saw_quota_or_billing = True
+                    last_err = f"HTTP {resp.status_code} ({mdl}): {txt}"
                     continue
                 data = resp.json()
-                # Extract output_image from either top-level convenience field or steps/outputs
+                # Extract image from top-level output_image OR outputs/steps/content blocks
                 img_b64 = ""
                 mime = "image/png"
                 out_img = data.get("output_image")
@@ -1493,18 +1503,29 @@ async def _generate_gemini_image(api_key: str, prompt: str, aspect_ratio: str = 
                 if not img_b64:
                     for col_key in ("outputs", "steps"):
                         items = data.get(col_key)
-                        if isinstance(items, list):
-                            for it in reversed(items):
-                                if isinstance(it, dict):
-                                    if it.get("type") == "image" and it.get("data"):
-                                        img_b64 = str(it["data"])
-                                        mime = str(it.get("mime_type") or "image/png")
+                        if not isinstance(items, list):
+                            continue
+                        for it in reversed(items):
+                            if not isinstance(it, dict):
+                                continue
+                            if it.get("type") == "image" and it.get("data"):
+                                img_b64 = str(it["data"])
+                                mime = str(it.get("mime_type") or it.get("mimeType") or "image/png")
+                                break
+                            sub = it.get("output_image")
+                            if isinstance(sub, dict) and sub.get("data"):
+                                img_b64 = str(sub["data"])
+                                mime = str(sub.get("mime_type") or sub.get("mimeType") or "image/png")
+                                break
+                            content_blocks = it.get("content")
+                            if isinstance(content_blocks, list):
+                                for cb in reversed(content_blocks):
+                                    if isinstance(cb, dict) and cb.get("type") == "image" and cb.get("data"):
+                                        img_b64 = str(cb["data"])
+                                        mime = str(cb.get("mime_type") or cb.get("mimeType") or "image/png")
                                         break
-                                    sub = it.get("output_image")
-                                    if isinstance(sub, dict) and sub.get("data"):
-                                        img_b64 = str(sub["data"])
-                                        mime = str(sub.get("mime_type") or "image/png")
-                                        break
+                            if img_b64:
+                                break
                         if img_b64:
                             break
                 if img_b64:
@@ -1519,6 +1540,12 @@ async def _generate_gemini_image(api_key: str, prompt: str, aspect_ratio: str = 
                 last_err = f"Model {mdl} returned no image payload."
             except Exception as exc:
                 last_err = f"{mdl}: {exc}"
+    if saw_quota_or_billing:
+        last_err = (
+            "Gemini image models require a Paid Tier (billing enabled) Google AI Studio API key "
+            "— Free Tier quota is not available for image generation. "
+            f"Last response: {last_err}"
+        )
     return {"ok": False, "error": last_err}
 
 
