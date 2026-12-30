@@ -11,6 +11,7 @@ import {
   MicOff,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -85,6 +86,7 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
     upgrades_open: 0,
   });
   const [filterKind, setFilterKind] = useState<string>("all");
+  const [activeSection, setActiveSection] = useState<"pending" | "resolved" | "all">("pending");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string>("");
@@ -106,7 +108,7 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
     setLoading(true);
     try {
       const [res, taskRes, proRes] = await Promise.all([
-        api.listIssueLog({ kind: filterKind, status: filterStatus, limit: 2000 }),
+        api.listIssueLog({ kind: filterKind, status: "all", limit: 2000 }),
         api.listTasks("", 40).catch(() => ({ tasks: [] as BackgroundTask[] })),
         api.getProactivePredictions(false).catch(() => null),
       ]);
@@ -122,7 +124,7 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
     } finally {
       setLoading(false);
     }
-  }, [filterKind, filterStatus, hi, onStatsChange]);
+  }, [filterKind, hi, onStatsChange]);
 
   useEffect(() => {
     refresh();
@@ -196,9 +198,16 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
     }
   };
 
+  const exportStatusParam = () => {
+    if (filterStatus !== "all") return filterStatus;
+    if (activeSection === "pending") return "open";
+    if (activeSection === "resolved") return "resolved";
+    return "";
+  };
+
   const handleCopyMarkdown = async () => {
     try {
-      const res = await api.exportIssueLogMarkdown(filterStatus === "all" ? "" : filterStatus);
+      const res = await api.exportIssueLogMarkdown(exportStatusParam());
       await navigator.clipboard.writeText(res.markdown);
       flash(hi ? "बैच रिव्यू Markdown कॉपी हो गया!" : "Batch review Markdown copied!");
     } catch (err: any) {
@@ -208,12 +217,12 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
 
   const handleDownloadMarkdown = async () => {
     try {
-      const res = await api.exportIssueLogMarkdown(filterStatus === "all" ? "" : filterStatus);
+      const res = await api.exportIssueLogMarkdown(exportStatusParam());
       const blob = new Blob([res.markdown], { type: "text/markdown;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `holi-issue-task-log-${new Date().toISOString().slice(0, 10)}.md`;
+      a.download = `holi-issue-task-log-${activeSection}-${new Date().toISOString().slice(0, 10)}.md`;
       a.click();
       URL.revokeObjectURL(url);
       flash(hi ? "Markdown फ़ाइल डाउनलोड हो गई!" : "Markdown exported!");
@@ -294,6 +303,25 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
       flash(err?.message || "Clear failed");
     }
   };
+
+  const pendingEntries = entries.filter((item) => item.status === "open" || item.status === "reviewing");
+  const resolvedEntries = entries.filter((item) => item.status === "resolved" || item.status === "dismissed");
+  const sectionBase =
+    activeSection === "pending"
+      ? pendingEntries
+      : activeSection === "resolved"
+        ? resolvedEntries
+        : entries;
+  const displayedEntries =
+    filterStatus === "all"
+      ? sectionBase
+      : sectionBase.filter((item) => item.status === filterStatus);
+  const statusOptions =
+    activeSection === "pending"
+      ? ["all", "open", "reviewing"]
+      : activeSection === "resolved"
+        ? ["all", "resolved", "dismissed"]
+        : ["all", "open", "reviewing", "resolved", "dismissed"];
 
   return (
     <div className="space-y-4 text-slate-100">
@@ -645,25 +673,60 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
         />
       </form>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap items-center gap-1">
-          {["all", "ui_error", "command_failure", "upgrade", "feature_request", "issue"].map((k) => (
+      {/* Pending vs Resolved Separation Tabs (LOG-0049) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/12 bg-slate-950/45 p-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              {
+                id: "pending" as const,
+                label: hi ? "लंबित (Pending)" : "Pending",
+                count: pendingEntries.length,
+                activeCls: "bg-sky-500/25 border-sky-400/45 text-sky-100 shadow-sm",
+                badgeCls: "bg-sky-400/25 text-sky-100",
+              },
+              {
+                id: "resolved" as const,
+                label: hi ? "सुलझे हुए (Resolved)" : "Resolved",
+                count: resolvedEntries.length,
+                activeCls: "bg-emerald-500/25 border-emerald-400/45 text-emerald-100 shadow-sm",
+                badgeCls: "bg-emerald-400/25 text-emerald-100",
+              },
+              {
+                id: "all" as const,
+                label: hi ? "सभी (All)" : "All",
+                count: entries.length,
+                activeCls: "bg-violet-500/25 border-violet-400/45 text-violet-100 shadow-sm",
+                badgeCls: "bg-violet-400/25 text-violet-100",
+              },
+            ]
+          ).map((tab) => (
             <button
-              key={k}
+              key={tab.id}
               type="button"
-              onClick={() => setFilterKind(k)}
-              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                filterKind === k ? "bg-white/20 text-white" : "bg-white/5 text-slate-300/80 hover:bg-white/10"
+              onClick={() => {
+                setActiveSection(tab.id);
+                setFilterStatus("all");
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeSection === tab.id
+                  ? tab.activeCls
+                  : "border-transparent bg-white/5 text-slate-300 hover:bg-white/10"
               }`}
             >
-              {k === "all" ? (hi ? "सभी प्रकार" : "All Types") : hi ? KIND_META[k as IssueLogEntry["kind"]].labelHi : KIND_META[k as IssueLogEntry["kind"]].labelEn}
+              <span>{tab.label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                  activeSection === tab.id ? tab.badgeCls : "bg-white/10 text-slate-200"
+                }`}
+              >
+                {tab.count}
+              </span>
             </button>
           ))}
         </div>
-        <span className="text-white/20">|</span>
         <div className="flex flex-wrap items-center gap-1">
-          {["all", "open", "reviewing", "resolved"].map((s) => (
+          {statusOptions.map((s) => (
             <button
               key={s}
               type="button"
@@ -672,29 +735,56 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
                 filterStatus === s ? "bg-cyan-500/30 text-cyan-100" : "bg-white/5 text-slate-300/80 hover:bg-white/10"
               }`}
             >
-              {s}
+              {s === "all" ? (hi ? "सभी स्थिति" : "All") : s}
             </button>
           ))}
         </div>
       </div>
 
+      {/* Type Filters */}
+      <div className="flex flex-wrap items-center gap-1">
+        {["all", "ui_error", "command_failure", "upgrade", "feature_request", "issue"].map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setFilterKind(k)}
+            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+              filterKind === k ? "bg-white/20 text-white" : "bg-white/5 text-slate-300/80 hover:bg-white/10"
+            }`}
+          >
+            {k === "all" ? (hi ? "सभी प्रकार" : "All Types") : hi ? KIND_META[k as IssueLogEntry["kind"]].labelHi : KIND_META[k as IssueLogEntry["kind"]].labelEn}
+          </button>
+        ))}
+      </div>
+
       {/* Log List */}
       <div className="space-y-2">
-        {entries.length === 0 ? (
+        {displayedEntries.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/15 bg-white/5 px-6 py-8 text-center text-xs text-slate-300/75">
-            {hi
-              ? "अभी कोई लॉग एंट्री नहीं है। कोई भी UI त्रुटि या विफल कमांड यहाँ अपने आप दिखेगी।"
-              : "No entries yet. UI errors & failed commands auto-appear here, or dictate an upgrade above (or by voice in Live Talk)."}
+            {activeSection === "pending"
+              ? hi
+                ? "कोई लंबित लॉग एंट्री नहीं है। शानदार!"
+                : "No pending items — everything in this filter is resolved!"
+              : activeSection === "resolved"
+                ? hi
+                  ? "अभी कोई सुलझी हुई एंट्री नहीं है।"
+                  : "No resolved or dismissed items yet."
+                : hi
+                  ? "अभी कोई लॉग एंट्री नहीं है। कोई भी UI त्रुटि या विफल कमांड यहाँ अपने आप दिखेगी।"
+                  : "No entries yet. UI errors & failed commands auto-appear here, or dictate an upgrade above (or by voice in Live Talk)."}
           </div>
         ) : (
-          entries.map((item) => {
+          displayedEntries.map((item) => {
             const meta = KIND_META[item.kind] || KIND_META.issue;
             const Icon = meta.icon;
             const expanded = expandedId === item.id;
+            const isResolved = item.status === "resolved" || item.status === "dismissed";
             return (
               <div
                 key={item.id}
-                className="rounded-2xl border border-white/10 bg-white/5 p-3 transition hover:border-white/20"
+                className={`rounded-2xl border p-3 transition hover:border-white/20 ${
+                  isResolved ? "border-emerald-400/15 bg-emerald-950/15" : "border-white/10 bg-white/5"
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <button
@@ -702,7 +792,7 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
                     onClick={() => setExpandedId(expanded ? null : item.id)}
                     className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                   >
-                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
+                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isResolved ? "text-emerald-300" : "text-cyan-300"}`} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-[10px] text-slate-400">{item.id}</span>
@@ -718,7 +808,7 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 text-sm font-medium text-white">{item.title}</div>
+                      <div className={`mt-1 text-sm font-medium ${isResolved ? "text-slate-200" : "text-white"}`}>{item.title}</div>
                       {item.details && (
                         <div className={`mt-0.5 text-xs text-slate-300/85 ${expanded ? "" : "line-clamp-2"}`}>
                           {item.details}
@@ -728,12 +818,21 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    {item.status !== "resolved" && (
+                    {isResolved ? (
+                      <button
+                        type="button"
+                        onClick={() => handleStatus(item.id, "open")}
+                        className="rounded-lg border border-sky-400/30 bg-sky-500/15 p-1.5 text-sky-200 hover:bg-sky-500/25"
+                        title={hi ? "फिर से खोलें (Reopen)" : "Reopen to Pending"}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
                       <button
                         type="button"
                         onClick={() => handleStatus(item.id, "resolved")}
                         className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 p-1.5 text-emerald-200 hover:bg-emerald-500/25"
-                        title="Mark Resolved"
+                        title={hi ? "सुलझा चिह्नित करें" : "Mark Resolved"}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       </button>

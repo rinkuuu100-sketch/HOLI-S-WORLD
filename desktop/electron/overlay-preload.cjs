@@ -12,7 +12,9 @@ contextBridge.exposeInMainWorld("holiOverlay", {
     return () => ipcRenderer.removeListener("holi:overlay-lip", handler);
   },
   sendAction: (action) => ipcRenderer.send("holi:overlay-action", action),
-  setSize: (sizeMode) => ipcRenderer.send("holi:resize-overlay", sizeMode),
+  setSize: (sizeOrCfg) => ipcRenderer.send("holi:resize-overlay", sizeOrCfg),
+  setIgnoreMouseEvents: (ignore) => ipcRenderer.send("holi:set-ignore-mouse", Boolean(ignore)),
+  autoPosition: (stateKey) => ipcRenderer.send("holi:auto-position-overlay", String(stateKey || "idle")),
   moveTo: (x, y) => ipcRenderer.send("holi:move-overlay", { x, y }),
   moveNextMonitor: () => ipcRenderer.send("holi:move-overlay-monitor"),
   onToggleMute: (cb) => {

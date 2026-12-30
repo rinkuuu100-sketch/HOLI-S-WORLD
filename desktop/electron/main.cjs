@@ -36,26 +36,64 @@ async function waitForBackend(timeoutMs = 12000) {
   return false;
 }
 
+let autoPosTimer = null;
+
+function stopAutoPosAnim() {
+  if (autoPosTimer) {
+    clearInterval(autoPosTimer);
+    autoPosTimer = null;
+  }
+}
+
+function animateOverlayTo(targetX, targetY, durationMs = 380) {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  stopAutoPosAnim();
+  const startBounds = overlayWindow.getBounds();
+  const sx = startBounds.x;
+  const sy = startBounds.y;
+  const dx = Math.round(targetX) - sx;
+  const dy = Math.round(targetY) - sy;
+  if (Math.abs(dx) < 3 && Math.abs(dy) < 3) {
+    overlayWindow.setPosition(Math.round(targetX), Math.round(targetY));
+    return;
+  }
+  const t0 = Date.now();
+  autoPosTimer = setInterval(() => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) {
+      stopAutoPosAnim();
+      return;
+    }
+    const p = Math.min(1, (Date.now() - t0) / durationMs);
+    const ease = 1 - Math.pow(1 - p, 3);
+    overlayWindow.setPosition(Math.round(sx + dx * ease), Math.round(sy + dy * ease));
+    if (p >= 1) stopAutoPosAnim();
+  }, 16);
+}
+
 function createOverlayWindow() {
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.show();
     return overlayWindow;
   }
   const primaryDisplay = screen.getPrimaryDisplay();
-  const { width, height } = primaryDisplay.workAreaSize;
+  const wa = primaryDisplay.workArea;
+  const initW = 220;
+  const initH = 220;
 
   overlayWindow = new BrowserWindow({
-    width: 340,
-    height: 420,
-    x: Math.max(0, width - 356),
+    width: initW,
+    height: initH,
+    x: Math.max(wa.x, wa.x + wa.width - initW - 18),
     // Keep 60px clearance above Windows taskbar notification area (LOG-0010)
-    y: Math.max(0, height - 480),
+    y: Math.max(wa.y, wa.y + wa.height - initH - 60),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
     resizable: false,
     skipTaskbar: true,
     hasShadow: false,
+    roundedCorners: false,
+    thickFrame: false,
     backgroundColor: "#00000000",
     webPreferences: {
       preload: path.join(__dirname, "overlay-preload.cjs"),
@@ -64,9 +102,11 @@ function createOverlayWindow() {
       backgroundThrottling: false,
     },
   });
+  overlayWindow.setBackgroundColor("#00000000");
   overlayWindow.setAlwaysOnTop(true, "screen-saver");
   overlayWindow.loadFile(path.join(__dirname, "overlay.html"));
   overlayWindow.on("closed", () => {
+    stopAutoPosAnim();
     overlayWindow = null;
   });
   return overlayWindow;
@@ -221,9 +261,18 @@ app.whenReady().then(async () => {
     }
   });
 
+  // Dynamic click-through on transparent margins so overlay never blocks desktop clicks
+  ipcMain.on("holi:set-ignore-mouse", (_ev, ignore) => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    try {
+      overlayWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
+    } catch {}
+  });
+
   // Multi-monitor safe drag clamping (LOG-0007)
   ipcMain.on("holi:move-overlay", (_ev, pos) => {
     if (!overlayWindow || overlayWindow.isDestroyed() || !pos) return;
+    stopAutoPosAnim();
     if (typeof pos.x === "number" && typeof pos.y === "number" && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
       const bounds = overlayWindow.getBounds();
       const displays = screen.getAllDisplays();
@@ -237,39 +286,91 @@ app.whenReady().then(async () => {
     }
   });
 
+  // Contextual smooth auto-repositioning during chatting & voice interactions (LOG-0048)
+  ipcMain.on("holi:auto-position-overlay", (_ev, stateKey) => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    const bounds = overlayWindow.getBounds();
+    const display = screen.getDisplayMatching(bounds) || screen.getPrimaryDisplay();
+    const wa = display.workArea;
+    // Skip auto-move in full-desktop mode
+    if (bounds.width >= wa.width - 20 && bounds.height >= wa.height - 20) return;
+
+    const sk = String(stateKey || "idle").toLowerCase();
+    let tx = wa.x + wa.width - bounds.width - 18;
+    let ty = wa.y + wa.height - bounds.height - 60; // default idle corner (taskbar clearance)
+
+    if (sk === "input" || sk === "listening") {
+      // Gently rise toward mid-right conversational eye level while user speaks
+      tx = wa.x + wa.width - bounds.width - 28;
+      ty = wa.y + Math.round((wa.height - bounds.height) * 0.56);
+    } else if (sk === "speaking" || sk === "acting") {
+      // Slightly closer inward during active live voice reply
+      tx = wa.x + wa.width - bounds.width - 44;
+      ty = wa.y + Math.round((wa.height - bounds.height) * 0.46);
+    } else if (sk === "processing" || sk === "analysis" || sk === "thinking" || sk === "vision") {
+      // Elevated scanning perch so center/bottom workspace remains unobstructed
+      tx = wa.x + wa.width - bounds.width - 24;
+      ty = wa.y + Math.max(24, Math.round((wa.height - bounds.height) * 0.22));
+    } else if (sk === "error" || sk === "warning") {
+      // High-visibility lower-mid alert spot without blocking center dialog
+      tx = wa.x + wa.width - bounds.width - 28;
+      ty = wa.y + Math.round((wa.height - bounds.height) * 0.68);
+    }
+
+    tx = Math.max(wa.x + 8, Math.min(wa.x + wa.width - bounds.width - 8, tx));
+    ty = Math.max(wa.y + 8, Math.min(wa.y + wa.height - bounds.height - 60, ty));
+    animateOverlayTo(tx, ty, 400);
+  });
+
   // Move floating overlay to next monitor cleanly (LOG-0007)
   ipcMain.on("holi:move-overlay-monitor", () => {
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    stopAutoPosAnim();
     const displays = screen.getAllDisplays();
     if (displays.length < 2) return;
     const cur = screen.getDisplayMatching(overlayWindow.getBounds());
     const idx = Math.max(0, displays.findIndex((d) => d.id === cur.id));
     const next = displays[(idx + 1) % displays.length];
     const bounds = overlayWindow.getBounds();
-    const nx = Math.max(next.workArea.x, next.workArea.x + next.workArea.width - bounds.width - 16);
+    const nx = Math.max(next.workArea.x, next.workArea.x + next.workArea.width - bounds.width - 18);
     const ny = Math.max(next.workArea.y, next.workArea.y + next.workArea.height - bounds.height - 60);
     overlayWindow.setPosition(nx, ny);
   });
 
-  ipcMain.on("holi:resize-overlay", (_ev, sizeMode) => {
+  ipcMain.on("holi:resize-overlay", (_ev, sizeArg) => {
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
-    const display = screen.getDisplayMatching(overlayWindow.getBounds()) || screen.getPrimaryDisplay();
+    const bounds = overlayWindow.getBounds();
+    const display = screen.getDisplayMatching(bounds) || screen.getPrimaryDisplay();
     const wa = display.workArea;
+
+    const cfg = typeof sizeArg === "string" ? { sizeMode: sizeArg } : (sizeArg || {});
+    const sizeMode = cfg.sizeMode || "md";
     if (sizeMode === "full") {
-      overlayWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height }, true);
-      overlayWindow.setIgnoreMouseEvents(false);
+      stopAutoPosAnim();
+      overlayWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height }, false);
       return;
     }
-    const dims =
-      sizeMode === "sm"
-        ? { w: 236, h: 295 }
-        : sizeMode === "lg"
-          ? { w: 480, h: 560 }
-          : { w: 340, h: 420 };
-    const nx = Math.max(wa.x, wa.x + wa.width - dims.w - 16);
-    // Keep 60px clearance above taskbar notification area (LOG-0010)
-    const ny = Math.max(wa.y, wa.y + wa.height - dims.h - 60);
-    overlayWindow.setBounds({ x: nx, y: ny, width: dims.w, height: dims.h }, true);
+
+    const scalePct = Math.max(60, Math.min(180, Number(cfg.scalePct) || (
+      sizeMode === "sm" ? 70 : sizeMode === "lg" ? 135 : 100
+    )));
+    const avatarPx = Math.round(196 * (scalePct / 100));
+    const dockOpen = Boolean(cfg.dockOpen);
+    const studioOpen = Boolean(cfg.studioOpen);
+    const captionOpen = Boolean(cfg.captionOpen);
+
+    // Tight footprint hugging the avatar (no wasted 2.5x empty radius!)
+    const padX = 24;
+    const padY = 24;
+    const extraW = studioOpen ? Math.max(0, 286 - (avatarPx + padX)) : (dockOpen ? Math.max(0, 260 - (avatarPx + padX)) : 0);
+    const extraH = (studioOpen ? 290 : dockOpen ? 78 : 0) + (captionOpen ? 58 : 0);
+    const w = Math.min(wa.width - 16, avatarPx + padX + extraW);
+    const h = Math.min(wa.height - 68, avatarPx + padY + extraH);
+
+    // Keep current center-right anchor stable without jumping off-screen
+    const nx = Math.max(wa.x + 8, Math.min(wa.x + wa.width - w - 12, bounds.x + bounds.width - w));
+    const ny = Math.max(wa.y + 8, Math.min(wa.y + wa.height - h - 60, bounds.y + bounds.height - h));
+    overlayWindow.setBounds({ x: Math.round(nx), y: Math.round(ny), width: Math.round(w), height: Math.round(h) }, false);
   });
 
   // Persistent 3D VRM Avatar storage inside %APPDATA%\Holi (Windows x64)

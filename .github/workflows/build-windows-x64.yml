@@ -61,39 +61,38 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.9.0
+      - name: Publish GitHub Release v4.10.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.9.0
-          name: "Holi (होली) v4.9.0 — Proactive Issue Prediction & Preventive Guardrails (LOG-0046)"
+          tag_name: v4.10.0
+          name: "Holi (होली) v4.10.0 — Avatar Scaling/Auto-Pos, Log Split, Black-Square Fix & New Shader (LOG-0048..0050)"
           body: |
-            ## Holi (होली) v4.9.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.10.0 — Windows 10/11 (64-bit / x64)
 
-            ### New in v4.9.0 (`LOG-0046`):
-            - **Local Proactive Issue Predictor (`ProactiveGuard`, 100% offline / zero API cost):** Continuously monitors:
-              - **Gemini RPM / RPD Quota Trajectory:** Predicts imminent HTTP 429 cooldowns (`≥70%` RPM or `≥80%` RPD) and surfaces active cooldown pacing.
-              - **Issue Log Recurrence & Spikes:** Flags repeating PowerShell/npm/OpenCode command failures, UIA/WhatsApp element-not-found spikes, and log rotation risk (`≥1,600/2,000` entries).
-              - **Background Task Stalls & Failures:** Detects scripts running `>45s`, elevated failure trends, and stale task clutter.
-              - **Storage & Memory Growth:** Warns when persistent conversation memory reaches `80%` capacity.
-              - **Windows x64 Toolchain & Insider Preview Awareness:** Checks `pwsh`/`powershell`, `node`, `npm`, `opencode`, `winget`, and experimental Insider Preview build heuristics (`27000+`).
-            - **Safe One-Click Preventive Actions (`/api/proactive/prevent` + Voice Tools):**
-              - `prune_resolved_logs` — clears resolved entries without touching open issues.
-              - `clear_finished_tasks` — cleans completed/failed/interrupted background tasks.
-              - `export_log_backup` — writes a timestamped JSON snapshot into `%APPDATA%\Holi\backups\`.
-              - `compact_conversation_memory` — retains the latest 20 turns cleanly.
-              - `dismiss_prediction` / restore dismissed advisories.
-            - **UI & Gemini Live Integration:**
-              - **Proactive Issue Prediction & Prevention** card in `Logs` (`लॉग`) with Health Score (`0–100`), Risk Level (`LOW`/`MODERATE`/`HIGH`), confidence %, **Prevent Now**, **Dismiss**, and recent actions audit strip.
-              - Compact clickable risk pill next to the RPM/RPD quota badge on the **Voice** home screen whenever `risk_level !== "low"`.
-              - New Gemini Live tools (`predict_potential_issues`, `apply_preventive_fix` — **32 total tools**, all schema-verified), offline voice shortcuts (`predict issues`, `check health`, `समस्या चेक`, `हेल्थ चेक`), and Settings toggle (`proactive_guard_enabled`).
-
-            ### Includes everything from v4.8.0 (all 34 logged items `LOG-0001`–`LOG-0025` & `LOG-0037`–`LOG-0045`).
+            ### New & Fixed in v4.10.0:
+            - **Avatar Scaling & Contextual Auto-Repositioning (`LOG-0048`):**
+              - Added continuous **Scale Slider (`60%–180%`)** alongside `SM` (`70%`), `MD` (`100%`), `LG` (`135%`), and `Full` presets inside Studio.
+              - Added smooth animated **Auto-Pos (`ON/OFF`)** so Holi gently shifts position during live conversations: bottom-right when idle, mid-right eye level while listening, slightly inward while speaking, upper-right perch while processing/thinking/analyzing, and lower-mid alert spot on warnings/errors.
+              - Manual drag pauses auto-repositioning temporarily (30s) so she never fights where you place her.
+            - **Resolved vs Pending Log Separation (`LOG-0049`):**
+              - Split `Logs` (`लॉग`) into dedicated **Pending (`लंबित`: open/reviewing)**, **Resolved (`सुलझे हुए`: resolved/dismissed)**, and **All (`सभी`)** pill tabs with exact live counters.
+              - Context-aware status sub-filters, section-aware Markdown export, and one-click **Reopen** button (`RotateCcw`) on resolved/dismissed items.
+            - **Black-Square Glitch Elimination (`LOG-0050`):**
+              - Removed Windows 11 DWM transparent-HWND compositor glitch triggers (`mask-image`, `will-change`, `backface-visibility`, `translateZ(0)`, `filter: blur`, and `backdrop-filter: blur`) from the floating overlay.
+              - Configured `roundedCorners: false`, `thickFrame: false`, `hasShadow: false`, explicit `setBackgroundColor("#00000000")`, WebGL `premultipliedAlpha: true`, and explicit alpha-buffer clearing on init, resize, and each frame.
+            - **Tight Footprint & Dynamic Click-Through (fixes 2.5× oversized radius):**
+              - Shrunk the default floating overlay window tightly from `340×420` down to **`220×220`** hugging the `196px` avatar (expanding only when live captions, control dock, or Studio panel are open).
+              - Added real-time pointer hit-testing (`setIgnoreMouseEvents(true, { forward: true })`) so transparent margins/corners pass clicks cleanly straight through to underlying Windows apps.
+            - **Updated Avatar Shader & Teeth Texture (`remix-untitled.zip`):**
+              - Bundled new offline `holi-open-mouth-data.js` (`holi_open_mouth.png`, real enamel teeth texture bound to `uTexOpen`).
+              - Upgraded the WebGL fragment shader with `applyMovingEyelid` (2.5D sweeping upper eyelids + curved eyelashes), continuous 3D oral cavity, glossy rising 3D tongue (`uTongueLift`), and micro-expression uniforms (`uCheekTuck`, `uFaceAsym`, `uMouthSpecial`, `uCheekJaw`, `uUpperFace`, `uEyeExtra`, `uMicroFx`).
+              - Note: `holi_clean_happy.png` in the zip was byte-identical (SHA-256 matched) to the existing base portrait. `holi_viseme_atlas.png` (5×4 mouth sheet) is preserved for an optional future atlas-crossfade mode.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.9.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.9.0-x64.exe** — Portable Standalone
+            - **Holi-4.10.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.10.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.9.0-x64.exe
-            desktop/release/Holi-Portable-4.9.0-x64.exe
+            desktop/release/Holi-4.10.0-x64.exe
+            desktop/release/Holi-Portable-4.10.0-x64.exe
           draft: false
           prerelease: false

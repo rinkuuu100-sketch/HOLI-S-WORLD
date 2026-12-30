@@ -144,11 +144,13 @@ class HoliVRMEngine {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
+      premultipliedAlpha: true,
       antialias: true,
       powerPreference: "high-performance",
       preserveDrawingBuffer: false,
     });
     this.renderer.setClearColor(0x000000, 0);
+    this.renderer.clear(true, true, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
