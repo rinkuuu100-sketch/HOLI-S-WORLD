@@ -255,6 +255,20 @@ export const api = {
       release_url?: string;
       error?: string;
     }>("/api/updates/check"),
+
+  generateCaptionImage: (prompt: string, aspect_ratio = "1:1") =>
+    request<{
+      ok: boolean;
+      model?: string;
+      prompt?: string;
+      mime_type?: string;
+      image_data_url?: string;
+      message?: string;
+      error?: string;
+    }>("/api/images/generate", {
+      method: "POST",
+      body: JSON.stringify({ prompt, aspect_ratio }),
+    }),
 };
 
 export interface ProactivePrediction {

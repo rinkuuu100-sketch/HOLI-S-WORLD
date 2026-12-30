@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld("holiOverlay", {
     ipcRenderer.on("holi:overlay-lip", handler);
     return () => ipcRenderer.removeListener("holi:overlay-lip", handler);
   },
+  onControl: (cb) => {
+    const handler = (_ev, payload) => cb(payload);
+    ipcRenderer.on("holi:overlay-control", handler);
+    return () => ipcRenderer.removeListener("holi:overlay-control", handler);
+  },
+  getSysStats: () => ipcRenderer.invoke("holi:sys-stats"),
   sendAction: (action) => ipcRenderer.send("holi:overlay-action", action),
   setSize: (sizeOrCfg) => ipcRenderer.send("holi:resize-overlay", sizeOrCfg),
   setIgnoreMouseEvents: (ignore) => ipcRenderer.send("holi:set-ignore-mouse", Boolean(ignore)),

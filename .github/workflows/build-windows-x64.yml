@@ -61,35 +61,46 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.11.0
+      - name: Publish GitHub Release v4.12.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.11.0
-          name: "Holi (होली) v4.11.0 — Borderless Holographic Orbit Overlay (Face Avatar Removed)"
+          tag_name: v4.12.0
+          name: "Holi (होली) v4.12.0 — Transparent Feathered Companion, Orbit Toggle, Voice Controls & Bug Fixes"
           body: |
-            ## Holi (होली) v4.11.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.12.0 — Windows 10/11 (64-bit / x64)
 
-            ### What Changed in v4.11.0:
-            - **Replaced Face Avatar Overlay with Borderless Holographic Orbit Overlay (`overlay.html`):**
-              - Completely removed the face avatar portrait, WebGL 2D facial rig, teeth texture script, and 3D VRM engine from the floating desktop overlay (much lighter, faster startup, zero CORS/WebGL issues).
-              - Replaced with a pure **audio-reactive Holographic Orbit** rendered with smooth fluid ribbons, 3D-tilted elliptical light trails with orbiting sparks, tapered silk soundwaves, and a soft luminous core.
-              - **Zero circular border** — no CSS border, no `box-shadow` ring, no opaque circular glass disc fill, and no outer `ctx.arc` stroke ring.
-              - **Zero Windows 11 DWM black-square triggers** — no `backdrop-filter`, `filter: blur`, `mask-image`, `will-change`, `backface-visibility`, or `translateZ(0)`.
-            - **Removed Circular Border in Main Window Hologram (`HoliHologram.tsx`):**
-              - Removed the hard circular clip, solid lens fill, and crisp outer border ring stroke so the in-app holographic orbit blends seamlessly and borderlessly.
-              - Added soft radial aura fading smoothly to `0` alpha, tapered silk waves, and delicate tilted orbital filaments.
-            - **All Overlay Controls Preserved:**
-              - 8-color operational state system (Blue, Green, Red, Yellow, Purple, Orange, Cyan, White) with smooth interpolation.
-              - Single-click to toggle voice, drag anywhere to reposition across monitors, double-click to reveal/hide bottom dock.
-              - Studio panel: `Small`/`Med`/`Large`/`Full` presets, continuous **Scale slider (`60%–180%`)**, **`Auto-Pos: ON/OFF`**, **`Next Monitor ↗`**, **Visual Layer (`Both` / `Orbit` / `Minimal`)**, and **8-State Test**.
-              - Live captions (`CC`), error toast, tight `220×220` default footprint, and dynamic click-through on transparent margins.
-              - Ambient energy particles react exclusively to user voice input and calm down while Holi speaks.
+            ### Complete Batch Release (19 Requested Items):
+            - **Transparent Feathered AI Companion (`final.webp`) + Orbit Toggle:**
+              - Extracted the exact companion character (top/bottom text pills and stray bokeh dots removed to clean RGBA).
+              - **100% transparent background** with **zero hard circular border** — smooth radial/bottom alpha feather directly in the 60 FPS WebGL shader so she floats holographically.
+              - Continuous human-like motion: flowing lavender-pink hair sway, periodic natural eye blinks, eye gaze tracking, eyebrow micro-expressions, breathing/shoulder lift, gentle head tilt, jhumka earring sway, and real-time audio-reactive lip-sync.
+              - Instant **`Orbit` ↔ `AI Companion`** toggle right inside the overlay dock and Studio.
+              - **Orbit Mode Simplified:** Removed the 3 tilted orbiting elliptical rings while keeping the **center fluctuating animation** and **floating 8-color particles**.
+            - **8-Color State Sync & Main UI Theme Reflection (`LOG-0059`, `LOG-0060`):**
+              - Main interface glass theme accent reflects live on the floating overlay alongside all 8 operational state colors (Blue, Green, Red, Yellow, Purple, Orange, Cyan, White).
+            - **Unified Single Voice Session + Persistent Across Settings (`LOG-0061`, Tab Persistence):**
+              - Removed duplicate overlay mic capture so main interface & overlay share one unified voice pipeline.
+              - `PrismHomeView` stays mounted across Settings & all tabs so live voice & overlay never drop when navigating.
+            - **Voice Output Distortion & Language Shift Fix:**
+              - Added odd-byte Int16 PCM carry buffer on both backend (`session.py`) and frontend (`PrismHomeView.tsx`) preventing 8-bit shifted robotic/alien distortion.
+              - Removed the buggy `>1.2s` mid-sentence playback reset that caused overlapping double audio, added 40ms jitter cushion + soft 4ms edge fades, and tightened the language-lock system prompt.
+            - **Voice Commands for Overlay, Mic, Captions & Wake Word `'Holly'`:**
+              - Move overlay anywhere by name (`top_left`, `center`, `bottom_right`, `next_monitor`, etc.) or explicit `x,y` coordinates.
+              - Resize overlay dynamically by exact or relative percentage (`50%–220%`).
+              - Voice toggle for microphone (`mic on/off`) and captions (`captions on/off`), plus silence-idle mode with default wake word **`Holly`** (with phonetic aliases `Holi` / `हॉली` / `होली`).
+            - **Caption Script Selector (`Hinglish` / `English` / `Hindi`) & Inline Image Generation:**
+              - Choose **`Hinglish`**, **`English`**, or **`हिंदी (Hindi)`** right inside the live Captions bar or Overlay Studio.
+              - Added inline AI image generation & preview directly inside Captions (`POST /api/images/generate` + `generate_caption_image` Live tool using `gemini-nano-banana-2.1` / `gemini-3.1-flash-image`).
+            - **Windows x64 Fixes (`LOG-0057`, `LOG-0058`, `LOG-0062`, `LOG-0063`, `LOG-0064`):**
+              - **`open_app` Chrome fix (`LOG-0057`):** Explicit Windows x64 install paths + Registry `App Paths` lookup + `cmd.exe /c start ""` fallback.
+              - **UI Grounding & `Hemant Bhai` click fix (`LOG-0058`, `LOG-0062`, `LOG-0063`):** Boosted multi-token fuzzy contact matching, relaxed fallback pass (`0.38`), and transient COM retry resilience for Windows 11 Insider Preview.
+              - **Design Gallery Direct Apply (`LOG-0064`):** One-click **`Apply Theme` / `लागू करें`** button on every preview card and zoom modal.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.11.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.11.0-x64.exe** — Portable Standalone
+            - **Holi-4.12.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.12.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.11.0-x64.exe
-            desktop/release/Holi-Portable-4.11.0-x64.exe
+            desktop/release/Holi-4.12.0-x64.exe
+            desktop/release/Holi-Portable-4.12.0-x64.exe
           draft: false
           prerelease: false

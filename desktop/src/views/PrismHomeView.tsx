@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   KeyRound,
   Mic,
   MicOff,
@@ -16,11 +18,14 @@ import {
   Square,
   Subtitles,
   WifiOff,
+  X,
   XCircle,
 } from "lucide-react";
 import { api, liveWsUrl, type GeminiQuota, type ProactiveReport } from "../lib/api";
 import { copy, type Lang } from "../lib/i18n";
+import { CAPTION_LANG_OPTIONS, formatCaptionForLang, type CaptionLang } from "../lib/captionScript";
 import { HoliHologram, HOLOGRAM_STATES, type HologramState } from "../components/HoliHologram";
+import type { OverlayMode } from "../App";
 import type { ExecutionBackend, ParsedScreen, RunState } from "../types/holi";
 
 interface TranscriptItem {
@@ -30,8 +35,18 @@ interface TranscriptItem {
   ok?: boolean;
 }
 
+interface CaptionImageItem {
+  url: string;
+  prompt: string;
+  model?: string;
+}
+
 interface Props {
   lang: Lang;
+  captionLang: CaptionLang;
+  onCaptionLangChange: (next: CaptionLang) => void;
+  overlayMode: OverlayMode;
+  onOverlayModeChange: (next: OverlayMode) => void;
   hologramState: HologramState;
   hologramCaption: string;
   onChangeState: (state: HologramState, caption?: string) => void;
@@ -53,6 +68,7 @@ interface Props {
     micActive: boolean;
     captionsEnabled: boolean;
     captionText: string;
+    captionImageUrl?: string;
     errorText?: string;
   }) => void;
   onSendLipSync?: (payload: {
@@ -154,6 +170,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 
 export function PrismHomeView({
   lang,
+  captionLang,
+  onCaptionLangChange,
+  overlayMode,
+  onOverlayModeChange,
   hologramState,
   hologramCaption,
   onChangeState,
@@ -199,6 +219,12 @@ export function PrismHomeView({
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
 
+  // Captions Inline Image Generation (Item #16)
+  const [captionImage, setCaptionImage] = useState<CaptionImageItem | null>(null);
+  const [imgPrompt, setImgPrompt] = useState("");
+  const [imgBusy, setImgBusy] = useState(false);
+  const [imgModalOpen, setImgModalOpen] = useState(false);
+
   // UI state
   const [command, setCommand] = useState("");
   const [demoRunning, setDemoRunning] = useState(false);
@@ -219,6 +245,8 @@ export function PrismHomeView({
   const lipLastSendRef = useRef<number>(0);
   const nextPlayTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const pcmCarryRef = useRef<Uint8Array>(new Uint8Array(0));
+  const hollyAwakeUntilRef = useRef<number>(0);
   const recognitionRef = useRef<any>(null);
   const connectTimerRef = useRef<number | null>(null);
   const connectTickRef = useRef<number | null>(null);
@@ -240,9 +268,54 @@ export function PrismHomeView({
   connectingRef.current = connecting;
   liveReadyRef.current = liveReady;
 
-  const lastCaption = messages.length > 0 ? messages[messages.length - 1].text : "";
+  const rawLastCaption = messages.length > 0 ? messages[messages.length - 1].text : "";
+  const lastCaption = formatCaptionForLang(rawLastCaption, captionLang);
 
-  // Push live state + captions + RMS level to floating always-on-top holographic overlay
+  const applyOverlayControlCmd = (cmd: Record<string, any>) => {
+    if (!cmd || typeof cmd !== "object") return;
+    const act = String(cmd.action || "").toLowerCase();
+    if (act === "mic_off") setMuted(true);
+    else if (act === "mic_on") setMuted(false);
+    else if (act === "toggle_mic") setMuted((prev) => !prev);
+    else if (act === "captions_off") onToggleCaptions(false);
+    else if (act === "captions_on") onToggleCaptions(true);
+    else if (act === "toggle_captions") onToggleCaptions();
+    else if (act === "set_mode" && (cmd.mode === "orbit" || cmd.mode === "companion")) {
+      onOverlayModeChange(cmd.mode);
+    } else if (act === "set_caption_lang" && (cmd.caption_lang === "hinglish" || cmd.caption_lang === "en" || cmd.caption_lang === "hi")) {
+      onCaptionLangChange(cmd.caption_lang);
+    }
+    (window as any).holiDesktop?.controlOverlay?.(cmd);
+  };
+
+  const handleGenerateImage = async (promptOverride?: string) => {
+    const pr = (promptOverride ?? imgPrompt).trim();
+    if (!pr || imgBusy) return;
+    setImgBusy(true);
+    setErrorMsg("");
+    onChangeState("thinking", captionLang === "hi" ? "इमेज बना रही हूँ..." : "Generating image...");
+    try {
+      const res = await api.generateCaptionImage(pr);
+      if (res.ok && res.image_data_url) {
+        setCaptionImage({ url: res.image_data_url, prompt: pr, model: res.model });
+        setImgPrompt("");
+        pushMsg("action", `Image generated: ${pr}`, true);
+        onChangeState("done", pr);
+      } else {
+        const err = res.error || "Image generation failed.";
+        setErrorMsg(err);
+        onChangeState("stopped", err);
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || err);
+      setErrorMsg(msg);
+      onChangeState("stopped", msg);
+    } finally {
+      setImgBusy(false);
+    }
+  };
+
+  // Push live state + formatted captions + inline image + RMS level to floating overlay
   useEffect(() => {
     const labelMap: Record<HologramState, string> = {
       idle: isOffline ? "Holi • Offline" : "Holi • Ready",
@@ -267,8 +340,9 @@ export function PrismHomeView({
       micActive: mode !== "idle" || connecting || retryCountdown > 0,
       captionsEnabled,
       captionText: lastCaption,
+      captionImageUrl: captionImage?.url || "",
     });
-  }, [hologramState, mode, connecting, connectStep, connectElapsed, muted, retryCountdown, isOffline, captionsEnabled, lastCaption, tl, onSyncOverlay]);
+  }, [hologramState, mode, connecting, connectStep, connectElapsed, muted, retryCountdown, isOffline, captionsEnabled, lastCaption, captionImage, overlayMode, tl, onSyncOverlay]);
 
   const loadLiveCfg = () => {
     api
@@ -457,13 +531,39 @@ export function PrismHomeView({
       } catch {}
     }
     activeSourcesRef.current = [];
+    pcmCarryRef.current = new Uint8Array(0);
     stopLipPump(true);
     if (playCtxRef.current) nextPlayTimeRef.current = playCtxRef.current.currentTime;
   };
 
   const enqueuePcm24k = (b64: string) => {
     const ctx = ensurePlaybackCtx();
-    const floatData = pcm24kB64ToFloat32(b64);
+    // Decode chunk and concatenate any odd carry byte from the previous chunk (prevents 8-bit shifted alien distortion!)
+    const binary = atob(b64);
+    const prevCarry = pcmCarryRef.current;
+    const totalLen = prevCarry.length + binary.length;
+    const merged = new Uint8Array(totalLen);
+    if (prevCarry.length > 0) merged.set(prevCarry, 0);
+    for (let i = 0; i < binary.length; i++) merged[prevCarry.length + i] = binary.charCodeAt(i);
+
+    const usableLen = totalLen - (totalLen % 2);
+    pcmCarryRef.current = totalLen % 2 === 1 ? merged.slice(usableLen) : new Uint8Array(0);
+    const sampleCount = usableLen / 2;
+    if (sampleCount <= 0) return;
+
+    const view = new DataView(merged.buffer, merged.byteOffset, usableLen);
+    const floatData = new Float32Array(new ArrayBuffer(sampleCount * 4));
+    for (let i = 0; i < sampleCount; i++) {
+      floatData[i] = Math.max(-1, Math.min(1, view.getInt16(i * 2, true) / 32768));
+    }
+    // Gentle 4ms fade-in/out edge ramp to prevent boundary clicks
+    const ramp = Math.min(96, Math.floor(sampleCount / 4));
+    for (let i = 0; i < ramp; i++) {
+      const g = i / ramp;
+      floatData[i] *= g;
+      floatData[sampleCount - 1 - i] *= g;
+    }
+
     const rms = computeRms(floatData, 4.8);
     audioLevelRef.current = rms;
     setBarLevels((prev) => prev.map((_, i) => Math.max(0.12, Math.min(1, rms * (0.65 + 0.6 * Math.abs(Math.sin(Date.now() / 90 + i)))))));
@@ -478,8 +578,9 @@ export function PrismHomeView({
       src.connect(ctx.destination);
     }
     const now = ctx.currentTime;
-    if (nextPlayTimeRef.current < now || nextPlayTimeRef.current - now > 1.2) {
-      nextPlayTimeRef.current = now + 0.005;
+    // Only add jitter cushion when underrun — NEVER reset mid-sentence ahead-queued buffers (prevents overlapping alien phasing!)
+    if (nextPlayTimeRef.current < now + 0.008) {
+      nextPlayTimeRef.current = now + 0.04;
     }
     src.start(nextPlayTimeRef.current);
     nextPlayTimeRef.current += buffer.duration;
@@ -776,8 +877,17 @@ export function PrismHomeView({
             audioLevelRef.current = 0;
             onChangeState("listening");
           } else if (msg.type === "transcript" && msg.text) {
+            if (msg.source === "user" && /\b(holly|holi)\b|हॉली|होली/i.test(String(msg.text))) {
+              hollyAwakeUntilRef.current = Date.now() + 20000;
+              setSpeakerBadge("Awake: Holly");
+            }
             appendStreamingTranscript(msg.transcript_id || "", msg.source === "user" ? "user" : "holi", msg.text);
+          } else if (msg.type === "overlay_control") {
+            applyOverlayControlCmd(msg);
+          } else if (msg.type === "caption_image" && msg.image_data_url) {
+            setCaptionImage({ url: String(msg.image_data_url), prompt: String(msg.prompt || ""), model: String(msg.model || "") });
           } else if (msg.type === "wake_detected") {
+            hollyAwakeUntilRef.current = Date.now() + 20000;
             setSpeakerBadge(`Wake: ${msg.word} (${Math.round((msg.score || 0) * 100)}%)`);
           } else if (msg.type === "speaker_verify") {
             setSpeakerBadge(
@@ -792,6 +902,12 @@ export function PrismHomeView({
           } else if (msg.type === "tool_result") {
             const ok = Boolean(msg.result?.ok);
             const detail = msg.result?.message || msg.result?.error || (ok ? "done" : "Action failed");
+            if (msg.result?.overlay_control) {
+              applyOverlayControlCmd(msg.result.overlay_control);
+            }
+            if (ok && msg.result?.image_data_url) {
+              setCaptionImage({ url: String(msg.result.image_data_url), prompt: String(msg.result.prompt || ""), model: String(msg.result.model || "") });
+            }
             pushMsg("action", `${msg.name}: ${detail}`, ok);
             if (!ok) {
               setErrorMsg(`${msg.name}: ${detail}`);
@@ -946,10 +1062,25 @@ export function PrismHomeView({
     rec.onresult = async (ev: any) => {
       const spoken = String(ev.results[ev.results.length - 1][0].transcript || "").trim();
       if (!spoken) return;
+      // Silence-idle wake gate: stay quiet until hearing 'Holly' / 'Holi' / 'हॉली' / 'होली' (Item #15)
+      if (wakeWordEnabled) {
+        const hasWake = /\b(holly|holi)\b|हॉली|होली/i.test(spoken);
+        if (hasWake) {
+          hollyAwakeUntilRef.current = Date.now() + 20000;
+          setSpeakerBadge("Awake: Holly");
+        } else if (Date.now() > hollyAwakeUntilRef.current) {
+          setSpeakerBadge("Idle (say 'Holly' to wake)");
+          return;
+        }
+      }
       pushMsg("user", spoken);
       onChangeState("thinking", spoken);
       try {
         const res = await onSendCommand(spoken);
+        if (res.result?.overlay_control) applyOverlayControlCmd(res.result.overlay_control);
+        if (res.result?.ok && res.result?.image_data_url) {
+          setCaptionImage({ url: String(res.result.image_data_url), prompt: String(res.result.prompt || spoken), model: String(res.result.model || "") });
+        }
         if (res.matched && res.tool) {
           pushMsg("action", `${res.tool}: ${res.result?.message || "done"}`, Boolean(res.result?.ok));
         }
@@ -1046,6 +1177,10 @@ export function PrismHomeView({
     try {
       onChangeState("thinking", lang === "hi" ? `समझ रही हूँ: “${text}”` : `Thinking about: “${text}”`);
       const res = await onSendCommand(text);
+      if (res.result?.overlay_control) applyOverlayControlCmd(res.result.overlay_control);
+      if (res.result?.ok && res.result?.image_data_url) {
+        setCaptionImage({ url: String(res.result.image_data_url), prompt: String(res.result.prompt || text), model: String(res.result.model || "") });
+      }
       if (res.matched) {
         if (res.tool) pushMsg("action", `${res.tool}: ${res.result?.message || res.result?.error || "done"}`, Boolean(res.result?.ok));
         if (res.result && res.result.ok === false) {
@@ -1421,51 +1556,152 @@ export function PrismHomeView({
           </div>
         </div>
 
-        {/* Live Conversation / Captions + Floating Glass Command Input */}
+        {/* Live Conversation / Captions + Inline Image Generation + Floating Glass Command Input */}
         <div className="liquid-glass flex flex-1 flex-col justify-between rounded-3xl p-5">
-          <div>
-            <div className="mb-3 flex items-center justify-between">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold opacity-75">
                 {lang === "hi" ? "लाइव संवाद और कैप्शन" : "Live Conversation & Captions"}
               </h3>
-              <button
-                type="button"
-                onClick={() => onToggleCaptions()}
-                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
-                  captionsEnabled ? "bg-emerald-500/20 text-emerald-300" : "opacity-60 hover:opacity-100"
-                }`}
-              >
-                {captionsEnabled ? "CC ON" : "CC OFF"}
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Caption Script Selector: Hinglish / English / Hindi (Item #18) */}
+                <div className="inline-flex rounded-lg border border-white/15 bg-black/20 p-0.5 text-[9.5px] font-semibold">
+                  {CAPTION_LANG_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onCaptionLangChange(opt.id)}
+                      className={`rounded-md px-1.5 py-0.5 transition ${
+                        captionLang === opt.id
+                          ? "bg-cyan-500/35 text-cyan-100"
+                          : "opacity-65 hover:opacity-100"
+                      }`}
+                    >
+                      {opt.short}
+                    </button>
+                  ))}
+                </div>
+                {/* Quick Orbit / Companion Toggle (Item #17) */}
+                <button
+                  type="button"
+                  onClick={() => onOverlayModeChange(overlayMode === "companion" ? "orbit" : "companion")}
+                  className="rounded-md border border-violet-400/35 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-100 hover:bg-violet-500/30"
+                  title="Switch floating overlay between AI Companion and Orbit"
+                >
+                  {overlayMode === "companion" ? "Companion" : "Orbit"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleCaptions()}
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                    captionsEnabled ? "bg-emerald-500/20 text-emerald-300" : "opacity-60 hover:opacity-100"
+                  }`}
+                >
+                  {captionsEnabled ? "CC ON" : "CC OFF"}
+                </button>
+              </div>
             </div>
 
             {captionsEnabled ? (
-              <div className="max-h-40 space-y-2 overflow-y-auto pr-1 text-xs">
-                {messages.length === 0 ? (
-                  <p className="py-4 text-center opacity-55">{tl.emptyHint}</p>
-                ) : (
-                  messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`rounded-xl px-2.5 py-1.5 leading-relaxed ${
-                        m.role === "user"
-                          ? "ml-6 bg-cyan-500/15"
-                          : m.role === "action"
-                            ? "flex items-center gap-1.5 bg-emerald-500/12 font-mono text-[11px]"
-                            : "mr-6 bg-white/10"
-                      }`}
-                    >
-                      {m.role === "action" &&
-                        (m.ok === false ? (
-                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                        ) : (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        ))}
-                      <span>{m.text}</span>
+              <div className="space-y-2.5">
+                {/* Inline Generated Image Preview inside Captions (Item #16) */}
+                {captionImage && (
+                  <div className="relative overflow-hidden rounded-2xl border border-cyan-400/30 bg-slate-950/55 p-2">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px]">
+                      <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium text-cyan-200">
+                        <ImageIcon className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{captionImage.prompt}</span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <a
+                          href={captionImage.url}
+                          download={`holi-caption-image-${Date.now()}.png`}
+                          className="rounded bg-white/10 p-1 text-slate-200 hover:bg-white/20"
+                          title="Download image"
+                        >
+                          <Download className="h-3 w-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setCaptionImage(null)}
+                          className="rounded bg-white/10 p-1 text-slate-200 hover:bg-rose-500/30"
+                          title="Dismiss preview"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
-                  ))
+                    <button
+                      type="button"
+                      onClick={() => setImgModalOpen(true)}
+                      className="block w-full overflow-hidden rounded-xl"
+                    >
+                      <img
+                        src={captionImage.url}
+                        alt={captionImage.prompt}
+                        className="max-h-44 w-full rounded-xl object-contain transition hover:scale-[1.01]"
+                      />
+                    </button>
+                  </div>
                 )}
-                <div ref={endRef} />
+
+                <div className="max-h-36 space-y-2 overflow-y-auto pr-1 text-xs">
+                  {messages.length === 0 ? (
+                    <p className="py-3 text-center opacity-55">{tl.emptyHint}</p>
+                  ) : (
+                    messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`rounded-xl px-2.5 py-1.5 leading-relaxed ${
+                          m.role === "user"
+                            ? "ml-6 bg-cyan-500/15"
+                            : m.role === "action"
+                              ? "flex items-center gap-1.5 bg-emerald-500/12 font-mono text-[11px]"
+                              : "mr-6 bg-white/10"
+                        }`}
+                      >
+                        {m.role === "action" &&
+                          (m.ok === false ? (
+                            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          ))}
+                        <span>{m.role === "action" ? m.text : formatCaptionForLang(m.text, captionLang)}</span>
+                      </div>
+                    ))
+                  )}
+                  <div ref={endRef} />
+                </div>
+
+                {/* Quick Image Generation Bar inside Captions (Item #16) */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleGenerateImage();
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 shrink-0 text-cyan-300/80" />
+                  <input
+                    value={imgPrompt}
+                    onChange={(e) => setImgPrompt(e.target.value)}
+                    placeholder={
+                      captionLang === "hi"
+                        ? "कैप्शन में इमेज बनाएँ (प्रॉम्प्ट लिखें)..."
+                        : captionLang === "hinglish"
+                          ? "Caption mein image banayein (prompt likhein)..."
+                          : "Generate image inside captions..."
+                    }
+                    className="h-7 flex-1 bg-transparent text-[11px] placeholder:opacity-50 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={imgBusy || !imgPrompt.trim()}
+                    className="rounded-lg bg-cyan-500/25 px-2.5 py-1 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-40"
+                  >
+                    {imgBusy ? "..." : lang === "hi" ? "बनाएँ" : "Gen"}
+                  </button>
+                </form>
               </div>
             ) : (
               <p className="py-4 text-center text-xs opacity-55">{tl.captionsHidden}</p>
@@ -1507,6 +1743,28 @@ export function PrismHomeView({
           </form>
         </div>
       </aside>
+
+      {/* Fullscreen Lightbox for Generated Caption Image */}
+      {imgModalOpen && captionImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          onClick={() => setImgModalOpen(false)}
+        >
+          <div className="relative max-w-3xl space-y-2 rounded-2xl border border-white/15 bg-slate-950/95 p-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-4 text-xs text-slate-200">
+              <span className="truncate font-medium">{captionImage.prompt}</span>
+              <button
+                type="button"
+                onClick={() => setImgModalOpen(false)}
+                className="rounded-lg border border-white/15 p-1 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img src={captionImage.url} alt={captionImage.prompt} className="max-h-[75vh] w-full rounded-xl object-contain" />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

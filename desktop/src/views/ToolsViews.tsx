@@ -382,7 +382,7 @@ export function SettingsView({
   const [wakeEnabled, setWakeEnabled] = useState<boolean>(false);
   const [wakeModel, setWakeModel] = useState<string>("hey_jarvis");
   const [wakeCustomPath, setWakeCustomPath] = useState<string>("");
-  const [customWakePhrase, setCustomWakePhrase] = useState<string>("Hey Holi");
+  const [customWakePhrase, setCustomWakePhrase] = useState<string>("Holly");
   const [wakeBackend, setWakeBackend] = useState<string>("not_loaded");
   const [wakeBuiltinList, setWakeBuiltinList] = useState<string[]>(["hey_holi_custom", "hey_jarvis", "alexa", "hey_mycroft"]);
   const [enrolling, setEnrolling] = useState<boolean>(false);
@@ -516,7 +516,7 @@ export function SettingsView({
         wake_word_enabled: wakeEnabled,
         wake_word_model: wakeModel,
         custom_wake_word_path: wakeCustomPath.trim(),
-        custom_wake_word_phrase: customWakePhrase.trim() || "Hey Holi",
+        custom_wake_word_phrase: customWakePhrase.trim() || "Holly",
         allow_external_installs: allowExternalInstalls,
         proactive_guard_enabled: proactiveGuardEnabled,
         gemini_rpm_limit: Math.max(1, Math.min(1000, Number(geminiRpmLimit) || 5)),
@@ -974,7 +974,7 @@ export function SettingsView({
             <input
               value={customWakePhrase}
               onChange={(e) => setCustomWakePhrase(e.target.value)}
-              placeholder="Hey Holi"
+              placeholder="Holly"
               className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B0E17] px-2.5 py-1.5 text-xs text-slate-100"
             />
           </label>

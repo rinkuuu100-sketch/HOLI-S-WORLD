@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Holi Orbit Overlay</title>
+    <title>Holi Orbit &amp; Companion Overlay</title>
     <style>
       * {
         margin: 0;
@@ -17,7 +17,7 @@
         background: transparent !important;
         color-scheme: dark;
         user-select: none;
-        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
       }
       #wrap {
         width: 100%;
@@ -33,19 +33,19 @@
         -webkit-app-region: no-drag;
       }
       #wrap.is-dragging,
-      .orbit-stage.is-dragging {
+      .stage-btn.is-dragging {
         cursor: grabbing !important;
       }
       body.size-full #wrap {
         justify-content: center;
         padding: 16px 22px 24px;
       }
-      /* Pure borderless floating orbit stage — zero CSS border, box-shadow, mask, or blur */
-      .orbit-stage {
+      /* 100% transparent, borderless floating stage — ZERO solid card, border, mask, blur, or GPU glitch triggers */
+      .stage-btn {
         position: relative;
         z-index: 2;
-        width: var(--orbit-dim, 196px);
-        height: var(--orbit-dim, 196px);
+        width: var(--stage-dim, 196px);
+        height: var(--stage-dim, 196px);
         flex-shrink: 0;
         display: flex;
         align-items: center;
@@ -62,13 +62,13 @@
                     height 180ms cubic-bezier(0.22, 1, 0.36, 1),
                     transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .orbit-stage:hover {
-        transform: scale(1.03);
+      .stage-btn:hover {
+        transform: scale(1.025);
       }
-      .orbit-stage:active {
-        transform: scale(0.97);
+      .stage-btn:active {
+        transform: scale(0.975);
       }
-      .orbit-stage.is-dragging {
+      .stage-btn.is-dragging {
         transition: none;
         transform: none;
       }
@@ -81,8 +81,10 @@
         background: transparent;
         z-index: 1;
       }
-      #orbit-canvas {
-        position: relative;
+      #orbit-canvas,
+      #companion-canvas {
+        position: absolute;
+        inset: 0;
         width: 100%;
         height: 100%;
         display: block;
@@ -91,21 +93,25 @@
         border: none;
         z-index: 2;
       }
+      #orbit-canvas.hidden,
+      #companion-canvas.hidden {
+        display: none;
+      }
       #error-toast {
         position: relative;
         z-index: 6;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 8px;
-        max-width: min(280px, 96%);
-        padding: 5px 10px;
+        gap: 6px;
+        max-width: min(290px, 96%);
+        padding: 4px 10px;
         border-radius: 10px;
         background: rgba(127, 29, 29, 0.94);
         border: 1px solid rgba(252, 165, 165, 0.65);
         color: #fef2f2;
         font-size: 10px;
-        line-height: 1.32;
+        line-height: 1.3;
         text-align: left;
         box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
         cursor: pointer;
@@ -117,8 +123,7 @@
       #caption-box {
         position: relative;
         z-index: 5;
-        width: min(100%, 360px);
-        max-height: 48px;
+        width: min(100%, 340px);
         overflow: hidden;
         padding: 5px 10px;
         border-radius: 12px;
@@ -126,18 +131,35 @@
         border: 1px solid rgba(255, 255, 255, 0.16);
         color: #f1f5f9;
         font-size: 10.5px;
-        line-height: 1.3;
+        line-height: 1.32;
         text-align: center;
         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.40);
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        word-break: break-word;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
       }
       #caption-box.hidden {
         display: none;
       }
-      /* Bottom control dock — HIDDEN BY DEFAULT, revealed by double-clicking the orbit */
+      #caption-text {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        word-break: break-word;
+      }
+      #caption-img {
+        max-width: 100%;
+        max-height: 132px;
+        border-radius: 8px;
+        object-fit: contain;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+      }
+      #caption-img.hidden {
+        display: none;
+      }
+      /* Bottom control dock — HIDDEN BY DEFAULT, revealed by double-clicking the orbit/companion */
       #controls-dock {
         position: relative;
         z-index: 6;
@@ -147,7 +169,6 @@
         gap: 5px;
         max-width: min(100%, 380px);
         -webkit-app-region: no-drag;
-        transition: opacity 180ms ease, transform 180ms ease;
       }
       #controls-dock.hidden {
         display: none;
@@ -158,7 +179,7 @@
         background: rgba(12, 17, 28, 0.92);
         border: 1px solid rgba(255, 255, 255, 0.18);
         color: #f8fafc;
-        font-size: 10px;
+        font-size: 9.5px;
         font-weight: 600;
         letter-spacing: 0.02em;
         display: inline-flex;
@@ -171,7 +192,13 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        max-width: 220px;
+        max-width: 185px;
+      }
+      #sys-pill {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 8.5px;
+        color: rgba(165, 243, 252, 0.85);
+        white-space: nowrap;
       }
       #dot {
         width: 7px;
@@ -183,7 +210,7 @@
         transition: background 180ms ease;
       }
       #studio-panel {
-        width: 266px;
+        width: 274px;
         padding: 8px;
         border-radius: 14px;
         background: rgba(10, 14, 24, 0.94);
@@ -191,17 +218,17 @@
         box-shadow: 0 10px 26px rgba(0, 0, 0, 0.50);
         display: flex;
         flex-direction: column;
-        gap: 7px;
+        gap: 6px;
       }
       #studio-panel.hidden {
         display: none;
       }
       .panel-row-label {
-        font-size: 9px;
+        font-size: 8.5px;
         font-weight: 700;
         letter-spacing: 0.06em;
         text-transform: uppercase;
-        color: rgba(226, 232, 240, 0.62);
+        color: rgba(226, 232, 240, 0.65);
         margin-bottom: 3px;
         display: flex;
         justify-content: space-between;
@@ -217,12 +244,17 @@
         grid-template-columns: repeat(3, 1fr);
         gap: 4px;
       }
+      .chip-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 4px;
+      }
       .chip-btn {
         border: 1px solid rgba(255, 255, 255, 0.14);
         background: rgba(255, 255, 255, 0.06);
         color: #e2e8f0;
         border-radius: 7px;
-        padding: 3px 4px;
+        padding: 3px 5px;
         font-size: 9.5px;
         font-weight: 600;
         cursor: pointer;
@@ -249,7 +281,7 @@
       #controls {
         display: flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         padding: 4px 6px;
         border-radius: 999px;
         background: rgba(12, 17, 28, 0.92);
@@ -267,7 +299,7 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        font-size: 9.5px;
+        font-size: 9px;
         font-weight: 700;
         transition: all 140ms ease;
       }
@@ -303,6 +335,21 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
+      .mode-pill-btn {
+        height: 24px;
+        padding: 0 7px;
+        border-radius: 999px;
+        border: 1px solid rgba(192, 132, 252, 0.45);
+        background: rgba(168, 85, 247, 0.22);
+        color: #f3e8ff;
+        font-size: 8.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .mode-pill-btn:hover {
+        background: rgba(168, 85, 247, 0.36);
+      }
     </style>
   </head>
   <body>
@@ -313,27 +360,55 @@
 
       <button
         type="button"
-        class="orbit-stage"
-        id="orbit-btn"
-        aria-label="Holi holographic orbit"
-        title="Click to talk • Drag to move • Double-click to show/hide controls"
+        class="stage-btn"
+        id="stage-btn"
+        aria-label="Holi floating overlay"
+        title="Click to talk • Drag to move • Double-click for controls"
       >
-        <canvas id="orbit-canvas" width="392" height="392"></canvas>
+        <canvas id="orbit-canvas" class="hidden" width="392" height="392"></canvas>
+        <canvas id="companion-canvas" width="392" height="392"></canvas>
       </button>
 
-      <div id="caption-box" class="hidden"></div>
+      <div id="caption-box" class="hidden">
+        <img id="caption-img" class="hidden" alt="Generated preview" />
+        <div id="caption-text"></div>
+      </div>
 
-      <!-- Hidden by default — double-click the orbit to toggle -->
+      <!-- Hidden by default — double-click the orbit/companion to toggle -->
       <div id="controls-dock" class="hidden">
         <div id="status-pill">
           <span id="dot"></span>
           <span id="label">Holi • Idle</span>
+          <span id="sys-pill"></span>
         </div>
 
         <div id="studio-panel" class="hidden">
           <div>
             <div class="panel-row-label">
-              <span>Orbit Size & Display</span>
+              <span>Overlay Avatar Mode</span>
+              <span id="avatar-mode-readout">AI Companion</span>
+            </div>
+            <div class="chip-grid-2">
+              <button class="chip-btn active" data-avatar-mode="companion">AI Companion</button>
+              <button class="chip-btn" data-avatar-mode="orbit">Orbit</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel-row-label">
+              <span>Caption Script</span>
+              <span id="cap-lang-readout">Hinglish</span>
+            </div>
+            <div class="chip-grid-3">
+              <button class="chip-btn active" data-cap-lang="hinglish">Hinglish</button>
+              <button class="chip-btn" data-cap-lang="en">English</button>
+              <button class="chip-btn" data-cap-lang="hi">हिंदी</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel-row-label">
+              <span>Size &amp; Position</span>
               <span id="size-readout">Medium</span>
             </div>
             <div class="chip-grid-4">
@@ -344,24 +419,12 @@
             </div>
             <div style="margin-top:5px;display:flex;align-items:center;gap:6px;">
               <span style="font-size:8.5px;color:rgba(226,232,240,0.68);white-space:nowrap;">Scale</span>
-              <input id="scale-slider" type="range" min="60" max="180" step="5" value="100" style="flex:1;accent-color:#06b6d4;cursor:pointer;" />
-              <span id="scale-pct-readout" style="font-size:8.5px;font-family:monospace;color:#a5f3fc;min-width:28px;text-align:right;">100%</span>
+              <input id="scale-slider" type="range" min="50" max="220" step="5" value="100" style="flex:1;accent-color:#06b6d4;cursor:pointer;" />
+              <span id="scale-pct-readout" style="font-size:8.5px;font-family:monospace;color:#a5f3fc;min-width:30px;text-align:right;">100%</span>
             </div>
             <div style="margin-top:4px;display:grid;grid-template-columns:1fr 1fr;gap:4px;">
               <button id="btn-auto-pos" class="chip-btn active">Auto-Pos: ON</button>
               <button id="btn-next-monitor" class="chip-btn">Next Monitor ↗</button>
-            </div>
-          </div>
-
-          <div>
-            <div class="panel-row-label">
-              <span>Visual Layer</span>
-              <span id="mode-readout">Orbit + Sparks</span>
-            </div>
-            <div class="chip-grid-3">
-              <button class="chip-btn active" data-mode="both">Both</button>
-              <button class="chip-btn" data-mode="orbit">Orbit</button>
-              <button class="chip-btn" data-mode="minimal">Minimal</button>
             </div>
           </div>
 
@@ -392,11 +455,15 @@
             </svg>
           </button>
 
+          <button class="mode-pill-btn" id="btn-mode-toggle" title="Switch Orbit / AI Companion">
+            Companion
+          </button>
+
           <button class="ctrl-btn active-emerald" id="btn-cc" title="Subtitles / Live Captions (CC)">
             CC
           </button>
 
-          <button class="ctrl-btn" id="btn-studio" title="Orbit Size, Auto-Pos &amp; 8-State Test">
+          <button class="ctrl-btn" id="btn-studio" title="Size, Script, Mode &amp; 8-State Test">
             <svg viewBox="0 0 24 24">
               <path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8-4.9-3.6h6.1z" />
             </svg>
@@ -428,24 +495,34 @@
       </div>
     </div>
 
+    <!-- Clean offline extracted companion sprite (zero external CORS, zero white bg, zero text pills) -->
+    <script src="./assets/holi-companion-data.js"></script>
+
     <script>
       (() => {
+        const COMPANION_SRC = window.HOLI_COMPANION_DATA_URL || "";
         const wrapEl = document.getElementById("wrap");
-        const orbitBtn = document.getElementById("orbit-btn");
+        const stageBtn = document.getElementById("stage-btn");
         const orbitCanvas = document.getElementById("orbit-canvas");
+        const companionCanvas = document.getElementById("companion-canvas");
         const particlesCanvas = document.getElementById("particles-canvas");
         const errorToast = document.getElementById("error-toast");
         const captionBox = document.getElementById("caption-box");
+        const captionTextEl = document.getElementById("caption-text");
+        const captionImgEl = document.getElementById("caption-img");
         const controlsDock = document.getElementById("controls-dock");
         const studioPanel = document.getElementById("studio-panel");
         const statusLabel = document.getElementById("label");
+        const sysPill = document.getElementById("sys-pill");
         const dot = document.getElementById("dot");
+        const avatarModeReadout = document.getElementById("avatar-mode-readout");
+        const capLangReadout = document.getElementById("cap-lang-readout");
         const sizeReadout = document.getElementById("size-readout");
-        const modeReadout = document.getElementById("mode-readout");
         const scaleSlider = document.getElementById("scale-slider");
         const scalePctReadout = document.getElementById("scale-pct-readout");
         const btnAutoPos = document.getElementById("btn-auto-pos");
         const btnNextMonitor = document.getElementById("btn-next-monitor");
+        const btnModeToggle = document.getElementById("btn-mode-toggle");
         const btnMic = document.getElementById("btn-mic");
         const btnCc = document.getElementById("btn-cc");
         const btnStudio = document.getElementById("btn-studio");
@@ -455,7 +532,7 @@
         const btnStateLive = document.getElementById("btn-state-live");
 
         // ------------------------------------------------------------------
-        // 1. 8-Color Operational State System
+        // 1. Exact 8-Color Operational State System (synced with main app — LOG-0060)
         //    Blue=Processing, Green=Success, Red=Error, Yellow=Warning,
         //    Purple=Analysis, Orange=Standby, Cyan=Input, White=Idle
         // ------------------------------------------------------------------
@@ -489,8 +566,20 @@
           speaking: "input",
         };
 
+        // Main-interface theme tint accent (LOG-0059)
+        const themeTint = {
+          enabled: false,
+          r: 6, g: 182, b: 212,
+        };
+
+        function hexToRgb(hex) {
+          const m = String(hex || "").trim().match(/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i);
+          if (!m) return null;
+          return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+        }
+
         // ------------------------------------------------------------------
-        // 2. State, Scaling, Auto-Position & Persistent Preferences
+        // 2. State, Modes, Scaling, Auto-Position & Unified Audio Bridge (LOG-0061)
         // ------------------------------------------------------------------
         let liveStateKey = "idle";
         let testStateOverride = null;
@@ -498,14 +587,17 @@
         let ccEnabled = true;
         let controlsVisible = false;
         let studioOpen = false;
-        let visualMode = localStorage.getItem("holi_orbit_mode") || "both";
+        let avatarMode = localStorage.getItem("holi_overlay_avatar_mode") || "companion";
+        if (avatarMode !== "orbit" && avatarMode !== "companion") avatarMode = "companion";
+        let captionLang = localStorage.getItem("holi_caption_lang") || "hinglish";
         let orbitSizeMode = localStorage.getItem("holi_orbit_size_mode") || "md";
-        let orbitScalePct = Math.max(60, Math.min(180, Number(localStorage.getItem("holi_orbit_scale_pct")) || 100));
+        let orbitScalePct = Math.max(50, Math.min(220, Number(localStorage.getItem("holi_orbit_scale_pct")) || 100));
         let autoPosEnabled = localStorage.getItem("holi_orbit_auto_pos") !== "0";
         let manualDragHoldUntil = 0;
         let lastAutoPosKey = "";
         let errorHideTimer = null;
 
+        // Strictly single-voice pipeline (LOG-0061): receives live RMS/micLevel/state ONLY from main app!
         const audio = {
           active: false,
           source: "gemini",
@@ -521,58 +613,23 @@
           lastMicAt: 0,
         };
 
-        const localMic = {
-          ctx: null,
-          analyser: null,
-          data: null,
-          live: false,
-          opening: false,
-          level: 0,
-        };
-
-        async function ensureLocalOverlayMic(quiet = true) {
-          if (localMic.live || localMic.opening || !navigator.mediaDevices?.getUserMedia) return;
-          localMic.opening = true;
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            });
-            const AC = window.AudioContext || window.webkitAudioContext;
-            if (!AC) return;
-            const ctx = new AC();
-            const src = ctx.createMediaStreamSource(stream);
-            const analyser = ctx.createAnalyser();
-            analyser.fftSize = 256;
-            analyser.smoothingTimeConstant = 0.65;
-            src.connect(analyser);
-            localMic.ctx = ctx;
-            localMic.analyser = analyser;
-            localMic.data = new Uint8Array(analyser.frequencyBinCount);
-            localMic.live = true;
-          } catch (err) {
-            if (!quiet) showErrorToast(`Mic unavailable: ${err?.message || err}`);
-          } finally {
-            localMic.opening = false;
-          }
-        }
-
-        function sampleLocalMicLevel() {
-          if (!localMic.live || !localMic.analyser || !localMic.data) return 0;
-          try {
-            localMic.analyser.getByteFrequencyData(localMic.data);
-            let sum = 0;
-            const len = Math.min(48, localMic.data.length);
-            for (let i = 1; i < len; i++) sum += localMic.data[i];
-            const raw = sum / Math.max(1, (len - 1) * 165);
-            localMic.level = Math.max(0, Math.min(1, raw > 0.04 ? raw : 0));
-            return localMic.level;
-          } catch {
-            return 0;
-          }
-        }
-
         function getActiveStateKey() {
           return testStateOverride || liveStateKey || "idle";
+        }
+
+        function getBlendedPalette(sk) {
+          const meta = EIGHT_STATES[sk] || EIGHT_STATES.idle;
+          if (!themeTint.enabled) return meta.rgb;
+          // Blend 35% of main UI theme accent into idle/secondary palette so both theme & 8 states show clearly!
+          const mix = sk === "idle" ? 0.55 : 0.22;
+          return meta.rgb.map((c, idx) => {
+            if (idx === 0 && sk !== "idle") return c;
+            return [
+              Math.round(c[0] * (1 - mix) + themeTint.r * mix),
+              Math.round(c[1] * (1 - mix) + themeTint.g * mix),
+              Math.round(c[2] * (1 - mix) + themeTint.b * mix),
+            ];
+          });
         }
 
         function showErrorToast(msg) {
@@ -583,6 +640,7 @@
           if (errorHideTimer) clearTimeout(errorHideTimer);
           errorHideTimer = setTimeout(() => {
             errorToast.classList.add("hidden");
+            notifyOverlayBounds();
           }, 5200);
           notifyOverlayBounds();
         }
@@ -591,15 +649,20 @@
           notifyOverlayBounds();
         });
 
+        function hasCaptionVisible() {
+          const hasTxt = captionTextEl.textContent.trim().length > 0;
+          const hasImg = !captionImgEl.classList.contains("hidden");
+          return !captionBox.classList.contains("hidden") && (hasTxt || hasImg);
+        }
+
         function notifyOverlayBounds() {
           if (!window.holiOverlay?.setSize) return;
-          const captionOpen = !captionBox.classList.contains("hidden") && captionBox.textContent.trim().length > 0;
           window.holiOverlay.setSize({
             sizeMode: orbitSizeMode,
             scalePct: orbitScalePct,
             dockOpen: controlsVisible,
             studioOpen: controlsVisible && studioOpen,
-            captionOpen,
+            captionOpen: hasCaptionVisible(),
           });
         }
 
@@ -613,14 +676,38 @@
           }
         }
 
+        function applyAvatarMode(mode, notifyMain = false) {
+          avatarMode = mode === "orbit" ? "orbit" : "companion";
+          localStorage.setItem("holi_overlay_avatar_mode", avatarMode);
+          orbitCanvas.classList.toggle("hidden", avatarMode !== "orbit");
+          companionCanvas.classList.toggle("hidden", avatarMode !== "companion");
+          if (avatarModeReadout) avatarModeReadout.textContent = avatarMode === "companion" ? "AI Companion" : "Orbit";
+          if (btnModeToggle) btnModeToggle.textContent = avatarMode === "companion" ? "Orbit" : "Companion";
+          document.querySelectorAll("[data-avatar-mode]").forEach((b) => {
+            b.classList.toggle("active", b.dataset.avatarMode === avatarMode);
+          });
+          if (notifyMain) send(`mode:${avatarMode}`);
+        }
+
+        function applyCaptionLang(langCode, notifyMain = false) {
+          captionLang = ["hinglish", "en", "hi"].includes(langCode) ? langCode : "hinglish";
+          localStorage.setItem("holi_caption_lang", captionLang);
+          const names = { hinglish: "Hinglish", en: "English", hi: "हिंदी" };
+          if (capLangReadout) capLangReadout.textContent = names[captionLang] || "Hinglish";
+          document.querySelectorAll("[data-cap-lang]").forEach((b) => {
+            b.classList.toggle("active", b.dataset.capLang === captionLang);
+          });
+          if (notifyMain) send(`caption-lang:${captionLang}`);
+        }
+
         function applyScalePct(pct, notifyMain = true) {
-          orbitScalePct = Math.max(60, Math.min(180, Math.round(Number(pct) || 100)));
+          orbitScalePct = Math.max(50, Math.min(220, Math.round(Number(pct) || 100)));
           localStorage.setItem("holi_orbit_scale_pct", String(orbitScalePct));
           if (scaleSlider) scaleSlider.value = String(orbitScalePct);
           if (scalePctReadout) scalePctReadout.textContent = `${orbitScalePct}%`;
           if (orbitSizeMode !== "full") {
             const dim = Math.round(196 * (orbitScalePct / 100));
-            document.documentElement.style.setProperty("--orbit-dim", `${dim}px`);
+            document.documentElement.style.setProperty("--stage-dim", `${dim}px`);
           }
           if (notifyMain) notifyOverlayBounds();
         }
@@ -629,38 +716,23 @@
           orbitSizeMode = ["sm", "md", "lg", "full"].includes(mode) ? mode : "md";
           localStorage.setItem("holi_orbit_size_mode", orbitSizeMode);
           document.body.classList.toggle("size-full", orbitSizeMode === "full");
-
           const labelMap = { sm: "Small", md: "Medium", lg: "Large", full: "Full" };
           sizeReadout.textContent = labelMap[orbitSizeMode] || "Medium";
           document.querySelectorAll("[data-size]").forEach((b) => {
             b.classList.toggle("active", b.dataset.size === orbitSizeMode);
           });
-
           if (orbitSizeMode === "full") {
             const dim = Math.max(240, Math.min(540, Math.min(window.innerWidth, window.innerHeight) - 180));
-            document.documentElement.style.setProperty("--orbit-dim", `${dim}px`);
+            document.documentElement.style.setProperty("--stage-dim", `${dim}px`);
+          } else if (notifyMain) {
+            applyScalePct(orbitSizeMode === "sm" ? 70 : orbitSizeMode === "lg" ? 135 : 100, false);
           } else {
-            const presetPct = orbitSizeMode === "sm" ? 70 : orbitSizeMode === "lg" ? 135 : 100;
-            if (notifyMain) {
-              applyScalePct(presetPct, false);
-            } else {
-              const dim = Math.round(196 * (orbitScalePct / 100));
-              document.documentElement.style.setProperty("--orbit-dim", `${dim}px`);
-              if (scaleSlider) scaleSlider.value = String(orbitScalePct);
-              if (scalePctReadout) scalePctReadout.textContent = `${orbitScalePct}%`;
-            }
+            const dim = Math.round(196 * (orbitScalePct / 100));
+            document.documentElement.style.setProperty("--stage-dim", `${dim}px`);
+            if (scaleSlider) scaleSlider.value = String(orbitScalePct);
+            if (scalePctReadout) scalePctReadout.textContent = `${orbitScalePct}%`;
           }
           if (notifyMain) notifyOverlayBounds();
-        }
-
-        function applyVisualMode(mode) {
-          visualMode = ["both", "orbit", "minimal"].includes(mode) ? mode : "both";
-          localStorage.setItem("holi_orbit_mode", visualMode);
-          const labels = { both: "Orbit + Sparks", orbit: "Orbit Only", minimal: "Minimal" };
-          modeReadout.textContent = labels[visualMode];
-          document.querySelectorAll("[data-mode]").forEach((b) => {
-            b.classList.toggle("active", b.dataset.mode === visualMode);
-          });
         }
 
         function refreshStateVisuals(overrideLabel) {
@@ -675,7 +747,23 @@
           triggerAutoPosition(sk);
         }
 
-        // Sync initial UI controls
+        // Poll lightweight CPU/RAM pill every 4s (only shown inside dock)
+        if (window.holiOverlay?.getSysStats) {
+          const pollSys = () => {
+            window.holiOverlay.getSysStats().then((st) => {
+              if (st && typeof st.ram === "number") {
+                sysPill.textContent = `CPU ${st.cpu}% · RAM ${st.ram}%`;
+              }
+            }).catch(() => {});
+          };
+          pollSys();
+          setInterval(pollSys, 4000);
+        }
+
+        // Wire initial controls
+        applyAvatarMode(avatarMode, false);
+        applyCaptionLang(captionLang, false);
+        applySizeMode(orbitSizeMode, false);
         if (btnAutoPos) {
           btnAutoPos.textContent = autoPosEnabled ? "Auto-Pos: ON" : "Auto-Pos: OFF";
           btnAutoPos.classList.toggle("active", autoPosEnabled);
@@ -699,13 +787,11 @@
             applyScalePct(scaleSlider.value, true);
           });
         }
-        applySizeMode(orbitSizeMode, false);
-        applyVisualMode(visualMode);
         refreshStateVisuals();
         notifyOverlayBounds();
 
         // ------------------------------------------------------------------
-        // 3. Controls, Dragging, Dynamic Click-Through & IPC
+        // 3. Controls, Dragging, Dynamic Click-Through & Unified IPC
         // ------------------------------------------------------------------
         function send(action) {
           if (window.holiOverlay?.sendAction) window.holiOverlay.sendAction(action);
@@ -713,16 +799,7 @@
 
         let clickTimer = null;
         let justDraggedUntil = 0;
-        const drag = {
-          active: false,
-          moved: false,
-          pointerId: -1,
-          target: null,
-          startSX: 0,
-          startSY: 0,
-          startWX: 0,
-          startWY: 0,
-        };
+        const drag = { active: false, moved: false, pointerId: -1, target: null, startSX: 0, startSY: 0, startWX: 0, startWY: 0 };
 
         function beginOverlayDrag(ev, targetEl) {
           if (ev.button !== 0 || orbitSizeMode === "full") return;
@@ -745,7 +822,7 @@
             drag.moved = true;
             if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
             wrapEl.classList.add("is-dragging");
-            orbitBtn.classList.add("is-dragging");
+            stageBtn.classList.add("is-dragging");
           }
           if (drag.moved && window.holiOverlay?.moveTo) {
             window.holiOverlay.moveTo(drag.startWX + dx, drag.startWY + dy);
@@ -763,13 +840,13 @@
           drag.pointerId = -1;
           drag.target = null;
           wrapEl.classList.remove("is-dragging");
-          orbitBtn.classList.remove("is-dragging");
+          stageBtn.classList.remove("is-dragging");
         }
 
-        orbitBtn.addEventListener("pointerdown", (e) => beginOverlayDrag(e, orbitBtn));
-        orbitBtn.addEventListener("pointermove", moveOverlayDrag);
-        orbitBtn.addEventListener("pointerup", endOverlayDrag);
-        orbitBtn.addEventListener("pointercancel", endOverlayDrag);
+        stageBtn.addEventListener("pointerdown", (e) => beginOverlayDrag(e, stageBtn));
+        stageBtn.addEventListener("pointermove", moveOverlayDrag);
+        stageBtn.addEventListener("pointerup", endOverlayDrag);
+        stageBtn.addEventListener("pointercancel", endOverlayDrag);
         wrapEl.addEventListener("pointerdown", (e) => {
           if (e.target === wrapEl || e.target === particlesCanvas) beginOverlayDrag(e, wrapEl);
         });
@@ -777,22 +854,20 @@
         wrapEl.addEventListener("pointerup", endOverlayDrag);
         wrapEl.addEventListener("pointercancel", endOverlayDrag);
 
-        // Dynamic click-through on transparent margins so underlying Windows apps stay clickable
+        // Dynamic click-through on transparent corners so underlying desktop apps remain fully clickable
         let lastIgnoreMouse = null;
         window.addEventListener("pointermove", (e) => {
           if (!window.holiOverlay?.setIgnoreMouseEvents || drag.active) return;
           const x = e.clientX;
           const y = e.clientY;
           let hit = false;
-          const ar = orbitBtn.getBoundingClientRect();
+          const ar = stageBtn.getBoundingClientRect();
           if (ar.width > 0 && ar.height > 0) {
             const cx = ar.left + ar.width * 0.5;
             const cy = ar.top + ar.height * 0.5;
             const rx = ar.width * 0.44;
-            const ry = ar.height * 0.44;
-            if (((x - cx) * (x - cx)) / (rx * rx) + ((y - cy) * (y - cy)) / (ry * ry) <= 1.0) {
-              hit = true;
-            }
+            const ry = ar.height * 0.46;
+            if (((x - cx) * (x - cx)) / (rx * rx) + ((y - cy) * (y - cy)) / (ry * ry) <= 1.0) hit = true;
           }
           if (!hit && controlsVisible) {
             const dr = controlsDock.getBoundingClientRect();
@@ -813,9 +888,7 @@
           }
         }, { passive: true });
 
-        // Single click = toggle voice
-        orbitBtn.addEventListener("click", () => {
-          ensureLocalOverlayMic(true);
+        stageBtn.addEventListener("click", () => {
           if (performance.now() < justDraggedUntil) return;
           if (clickTimer) clearTimeout(clickTimer);
           clickTimer = setTimeout(() => {
@@ -824,8 +897,7 @@
           }, 220);
         });
 
-        // Double click = toggle control dock
-        orbitBtn.addEventListener("dblclick", (e) => {
+        stageBtn.addEventListener("dblclick", (e) => {
           e.preventDefault();
           if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
           controlsVisible = !controlsVisible;
@@ -838,7 +910,8 @@
           notifyOverlayBounds();
         });
 
-        btnMic.addEventListener("click", () => { ensureLocalOverlayMic(false); send("toggle-voice"); });
+        btnMic.addEventListener("click", () => send("toggle-voice"));
+        btnModeToggle.addEventListener("click", () => applyAvatarMode(avatarMode === "companion" ? "orbit" : "companion", true));
         btnCc.addEventListener("click", () => {
           ccEnabled = !ccEnabled;
           btnCc.classList.toggle("active-emerald", ccEnabled);
@@ -862,11 +935,14 @@
           });
         }
 
+        document.querySelectorAll("[data-avatar-mode]").forEach((btn) => {
+          btn.addEventListener("click", () => applyAvatarMode(btn.dataset.avatarMode, true));
+        });
+        document.querySelectorAll("[data-cap-lang]").forEach((btn) => {
+          btn.addEventListener("click", () => applyCaptionLang(btn.dataset.capLang, true));
+        });
         document.querySelectorAll("[data-size]").forEach((btn) => {
           btn.addEventListener("click", () => applySizeMode(btn.dataset.size, true));
-        });
-        document.querySelectorAll("[data-mode]").forEach((btn) => {
-          btn.addEventListener("click", () => applyVisualMode(btn.dataset.mode));
         });
         document.querySelectorAll("[data-test-state]").forEach((btn) => {
           btn.addEventListener("click", () => {
@@ -882,6 +958,19 @@
         function applyStatePayload(p) {
           if (!p) return;
           if (typeof p.errorText === "string" && p.errorText.trim()) showErrorToast(p.errorText);
+          if (typeof p.themeAccentHex === "string") {
+            const rgb = hexToRgb(p.themeAccentHex);
+            if (rgb) {
+              themeTint.enabled = true;
+              themeTint.r = rgb[0]; themeTint.g = rgb[1]; themeTint.b = rgb[2];
+            }
+          }
+          if (p.overlayMode === "orbit" || p.overlayMode === "companion") {
+            if (p.overlayMode !== avatarMode) applyAvatarMode(p.overlayMode, false);
+          }
+          if (p.captionLang === "hinglish" || p.captionLang === "en" || p.captionLang === "hi") {
+            if (p.captionLang !== captionLang) applyCaptionLang(p.captionLang, false);
+          }
           if (p.state && STATE_ALIAS[p.state]) {
             liveStateKey = STATE_ALIAS[p.state];
             if (!testStateOverride) refreshStateVisuals(typeof p.label === "string" ? p.label : undefined);
@@ -890,33 +979,38 @@
           }
           if (typeof p.level === "number") {
             const clamped = Math.max(0, Math.min(1, p.level));
-            if (performance.now() - audio.lastAudioAt > 200) {
-              audio.rms = audio.active ? clamped : 0;
-            }
-            if (!audio.active && !localMic.live && performance.now() - audio.lastMicAt > 200) {
-              audio.micLevel = clamped;
-            }
+            if (performance.now() - audio.lastAudioAt > 200) audio.rms = audio.active ? clamped : 0;
+            if (!audio.active && performance.now() - audio.lastMicAt > 200) audio.micLevel = clamped;
           }
           if (typeof p.micActive === "boolean") {
             micActive = p.micActive;
             btnMic.classList.toggle("active-cyan", micActive);
           }
-          const wasCaptionOpen = !captionBox.classList.contains("hidden");
+          const wasCaptionOpen = hasCaptionVisible();
           if (typeof p.captionsEnabled === "boolean") {
             ccEnabled = p.captionsEnabled;
             btnCc.classList.toggle("active-emerald", ccEnabled);
             if (!ccEnabled) captionBox.classList.add("hidden");
           }
-          if (typeof p.captionText === "string") {
-            if (ccEnabled && p.captionText.trim()) {
-              captionBox.textContent = p.captionText.trim();
+          if (typeof p.captionImageUrl === "string") {
+            if (p.captionImageUrl) {
+              captionImgEl.src = p.captionImageUrl;
+              captionImgEl.classList.remove("hidden");
               captionBox.classList.remove("hidden");
             } else {
-              captionBox.classList.add("hidden");
+              captionImgEl.classList.add("hidden");
             }
           }
-          const isCaptionOpen = !captionBox.classList.contains("hidden");
-          if (isCaptionOpen !== wasCaptionOpen) notifyOverlayBounds();
+          if (typeof p.captionText === "string") {
+            if (ccEnabled && (p.captionText.trim() || !captionImgEl.classList.contains("hidden"))) {
+              captionTextEl.textContent = p.captionText.trim();
+              captionBox.classList.remove("hidden");
+            } else {
+              captionTextEl.textContent = "";
+              if (captionImgEl.classList.contains("hidden")) captionBox.classList.add("hidden");
+            }
+          }
+          if (hasCaptionVisible() !== wasCaptionOpen) notifyOverlayBounds();
         }
 
         function handleLipPacket(p) {
@@ -931,23 +1025,12 @@
             audio.lastMicAt = performance.now();
           }
           if (p.reset && !p.active) {
-            audio.active = false;
-            audio.rms = 0;
-            audio.peak = 0;
-            audio.low = 0;
-            audio.mid = 0;
-            audio.high = 0;
+            audio.active = false; audio.rms = 0; audio.peak = 0; audio.low = 0; audio.mid = 0; audio.high = 0;
           }
           if (typeof p.source === "string") audio.source = p.source;
           if (typeof p.active === "boolean") {
             audio.active = p.active;
-            if (!p.active) {
-              audio.rms = 0;
-              audio.peak = 0;
-              audio.low = 0;
-              audio.mid = 0;
-              audio.high = 0;
-            }
+            if (!p.active) { audio.rms = 0; audio.peak = 0; audio.low = 0; audio.mid = 0; audio.high = 0; }
           }
           if (typeof p.rms === "number") { audio.rms = Math.max(0, Math.min(1, p.rms)); audio.lastAudioAt = performance.now(); }
           if (typeof p.peak === "number") { audio.peak = Math.max(0, Math.min(1, p.peak)); audio.lastAudioAt = performance.now(); }
@@ -956,48 +1039,77 @@
           if (typeof p.high === "number") audio.high = Math.max(0, Math.min(1, p.high));
         }
 
+        function handleControlCommand(cmd) {
+          if (!cmd || typeof cmd !== "object") return;
+          const act = String(cmd.action || "").toLowerCase();
+          if (act === "move") {
+            manualDragHoldUntil = performance.now() + 45000;
+          } else if (act === "resize") {
+            orbitSizeMode = "md";
+            document.body.classList.remove("size-full");
+            sizeReadout.textContent = "Voice";
+            document.querySelectorAll("[data-size]").forEach((b) => b.classList.remove("active"));
+            if (typeof cmd.delta_pct === "number") {
+              applyScalePct(orbitScalePct + cmd.delta_pct, true);
+            } else if (typeof cmd.scale_pct === "number") {
+              applyScalePct(cmd.scale_pct, true);
+            }
+          } else if (act === "set_mode" && (cmd.mode === "orbit" || cmd.mode === "companion")) {
+            applyAvatarMode(cmd.mode, false);
+          } else if (act === "set_caption_lang" && ["hinglish", "en", "hi"].includes(cmd.caption_lang)) {
+            applyCaptionLang(cmd.caption_lang, false);
+          } else if (act === "auto_pos_on") {
+            autoPosEnabled = true;
+            manualDragHoldUntil = 0;
+            btnAutoPos.textContent = "Auto-Pos: ON";
+            btnAutoPos.classList.add("active");
+            triggerAutoPosition(getActiveStateKey(), true);
+          } else if (act === "auto_pos_off") {
+            autoPosEnabled = false;
+            btnAutoPos.textContent = "Auto-Pos: OFF";
+            btnAutoPos.classList.remove("active");
+          }
+        }
+
         if (window.holiOverlay?.onState) window.holiOverlay.onState(applyStatePayload);
         if (window.holiOverlay?.onLip) window.holiOverlay.onLip(handleLipPacket);
+        if (window.holiOverlay?.onControl) window.holiOverlay.onControl(handleControlCommand);
         if (window.holiOverlay?.onToggleMute) {
           window.holiOverlay.onToggleMute(() => {
             btnMic.classList.toggle("active-cyan", !btnMic.classList.contains("active-cyan"));
           });
         }
 
+        // Shared smooth audio clock ticked once per frame
+        const curRgb = [
+          [...EIGHT_STATES.idle.rgb[0]],
+          [...EIGHT_STATES.idle.rgb[1]],
+          [...EIGHT_STATES.idle.rgb[2]],
+        ];
+
         // ------------------------------------------------------------------
-        // 4. Borderless Audio-Reactive Holographic Orbit Engine
-        //    - Zero outer circular border
-        //    - Zero opaque glass disc edge / zero clip circle
-        //    - Fluid ribbons + tilted orbital arcs + silk soundwaves + core
+        // 4. ORBIT MODE — Pure Borderless Center Fluctuation (Item #9!)
+        //    - Removed all 3 tilted orbiting rings
+        //    - Keeps fluid ribbons + tapered silk soundwaves + glowing core
+        //    - Keeps ambient 8-color floating particles layer below!
         // ------------------------------------------------------------------
         function startOrbitEngine() {
           const ctx = orbitCanvas.getContext("2d");
           if (!ctx) return;
 
-          let resizeRaf = 0;
           const resize = () => {
-            resizeRaf = 0;
             const rect = orbitCanvas.getBoundingClientRect();
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const w = Math.max(96, Math.round(rect.width * dpr));
-            const h = Math.max(96, Math.round(rect.height * dpr));
+            const w = Math.max(96, Math.round((rect.width || 196) * dpr));
+            const h = Math.max(96, Math.round((rect.height || 196) * dpr));
             if (orbitCanvas.width !== w || orbitCanvas.height !== h) {
-              orbitCanvas.width = w;
-              orbitCanvas.height = h;
+              orbitCanvas.width = w; orbitCanvas.height = h;
             }
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           };
-          const scheduleResize = () => {
-            if (!resizeRaf) resizeRaf = requestAnimationFrame(resize);
-          };
           resize();
-          new ResizeObserver(scheduleResize).observe(orbitCanvas);
+          new ResizeObserver(resize).observe(orbitCanvas);
 
-          const curRgb = [
-            [...EIGHT_STATES.idle.rgb[0]],
-            [...EIGHT_STATES.idle.rgb[1]],
-            [...EIGHT_STATES.idle.rgb[2]],
-          ];
           let phase = 0;
           let lastTs = performance.now();
 
@@ -1007,146 +1119,88 @@
 
             const sk = getActiveStateKey();
             const meta = EIGHT_STATES[sk] || EIGHT_STATES.idle;
+            const pal = getBlendedPalette(sk);
 
-            // Smooth color interpolation across 8 states
-            const colorRate = 1 - Math.exp(-dt * 5.5);
+            const colorRate = 1 - Math.exp(-dt * 5.2);
             for (let c = 0; c < 3; c++) {
               for (let k = 0; k < 3; k++) {
-                curRgb[c][k] += (meta.rgb[c][k] - curRgb[c][k]) * colorRate;
+                curRgb[c][k] += (pal[c][k] - curRgb[c][k]) * colorRate;
               }
             }
 
-            // Smooth audio levels (both Holi voice & user mic)
             if (audio.active && now - audio.lastAudioAt > 480) {
               audio.rms *= Math.exp(-dt * 8);
               if (audio.rms < 0.01) audio.active = false;
             }
-            const localLv = localMic.live ? sampleLocalMicLevel() : 0;
-            const targetMic = localMic.live ? Math.max(localLv, audio.micLevel * 0.45) : audio.micLevel;
-            if (!localMic.live && now - audio.lastMicAt > 450) audio.micLevel *= Math.exp(-dt * 6);
-
+            if (now - audio.lastMicAt > 450) audio.micLevel *= Math.exp(-dt * 6);
             audio.smoothRms += (audio.rms - audio.smoothRms) * (1 - Math.exp(-dt * 18));
-            audio.smoothMic += (targetMic - audio.smoothMic) * (1 - Math.exp(-dt * 16));
+            audio.smoothMic += (audio.micLevel - audio.smoothMic) * (1 - Math.exp(-dt * 16));
 
-            const combinedLevel = Math.max(audio.smoothRms, audio.smoothMic * 0.9);
-            const energy = Math.max(meta.ampBase, meta.ampBase * 0.55 + combinedLevel * 1.15);
-            phase += dt * (1.15 * meta.speed + combinedLevel * 5.2);
+            if (avatarMode === "orbit") {
+              const combinedLevel = Math.max(audio.smoothRms, audio.smoothMic * 0.9);
+              const energy = Math.max(meta.ampBase, meta.ampBase * 0.55 + combinedLevel * 1.15);
+              phase += dt * (1.2 * meta.speed + combinedLevel * 5.4);
 
-            const rect = orbitCanvas.getBoundingClientRect();
-            const w = rect.width;
-            const h = rect.height;
-            ctx.clearRect(0, 0, w, h);
+              const rect = orbitCanvas.getBoundingClientRect();
+              const w = rect.width || 196;
+              const h = rect.height || 196;
+              ctx.clearRect(0, 0, w, h);
 
-            if (w > 0 && h > 0) {
               const cx = w / 2;
               const cy = h / 2;
               const outerR = Math.min(w, h) * 0.48;
-
               const [r0, g0, b0] = curRgb[0].map(Math.round);
               const [r1, g1, b1] = curRgb[1].map(Math.round);
 
-              // 1. Soft radial glow fading to 0 alpha (completely borderless!)
+              // Soft feathered radial aura (fades to 0 alpha — ZERO circular border)
               const aura = ctx.createRadialGradient(cx, cy, outerR * 0.02, cx, cy, outerR * 0.98);
               const auraAlpha = sk === "error" ? 0.24 : Math.min(0.46, 0.20 + combinedLevel * 0.26);
               aura.addColorStop(0, `rgba(${r0}, ${g0}, ${b0}, ${auraAlpha.toFixed(3)})`);
-              aura.addColorStop(0.40, `rgba(${r1}, ${g1}, ${b1}, ${(auraAlpha * 0.40).toFixed(3)})`);
-              aura.addColorStop(0.76, `rgba(${r1}, ${g1}, ${b1}, ${(auraAlpha * 0.08).toFixed(3)})`);
+              aura.addColorStop(0.40, `rgba(${r1}, ${g1}, ${b1}, ${(auraAlpha * 0.38).toFixed(3)})`);
+              aura.addColorStop(0.75, `rgba(${r1}, ${g1}, ${b1}, ${(auraAlpha * 0.06).toFixed(3)})`);
               aura.addColorStop(1, "rgba(0, 0, 0, 0)");
               ctx.fillStyle = aura;
               ctx.fillRect(0, 0, w, h);
 
-              // 2. Sculptural organic harmonic fluid ribbons (no circular clip, no border!)
-              if (visualMode !== "minimal") {
-                ctx.save();
-                ctx.globalCompositeOperation = "lighter";
-                const pts = 72;
-                for (let i = 0; i < 3; i++) {
-                  const [cr, cg, cb] = curRgb[i].map(Math.round);
-                  const baseR = outerR * (0.44 - i * 0.045);
-                  const ribbonPhase = phase * (1 + i * 0.28) + i * 2.1;
-
-                  ctx.beginPath();
-                  for (let p = 0; p <= pts; p++) {
-                    const theta = (p / pts) * Math.PI * 2;
-                    const band = i === 0 ? audio.low : i === 1 ? audio.mid : audio.high;
-                    const harmonic1 = Math.sin(theta * (3 + i) + ribbonPhase) * (4.5 + (energy + band * 0.4) * 14);
-                    const harmonic2 = Math.cos(theta * (2 + i) - ribbonPhase * 1.25) * (3.5 + energy * 10);
-                    const r = Math.min(outerR * 0.86, baseR + harmonic1 + harmonic2);
-                    const x = cx + Math.cos(theta) * r;
-                    const y = cy + Math.sin(theta) * r;
-                    if (p === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
-                  }
-                  ctx.closePath();
-
-                  const grad = ctx.createLinearGradient(
-                    cx - baseR * Math.cos(ribbonPhase * 0.5),
-                    cy - baseR * Math.sin(ribbonPhase * 0.5),
-                    cx + baseR * Math.cos(ribbonPhase * 0.5),
-                    cy + baseR * Math.sin(ribbonPhase * 0.5)
-                  );
-                  grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.44)`);
-                  grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, 0.20)`);
-                  grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.02)`);
-                  ctx.fillStyle = grad;
-                  ctx.fill();
-                }
-                ctx.restore();
-              }
-
-              // 3. Tilted 3D-style elliptical orbital trails + glowing sparks (NOT a circular border!)
-              const orbitConfigs =
-                visualMode === "minimal"
-                  ? [
-                      { rx: outerR * 0.72, ry: outerR * 0.26, tilt: -0.34, speed: 0.92, col: 0 },
-                      { rx: outerR * 0.66, ry: outerR * 0.24, tilt: 0.62, speed: -0.78, col: 1 },
-                    ]
-                  : [
-                      { rx: outerR * 0.82, ry: outerR * 0.30, tilt: -0.34, speed: 1.0, col: 0 },
-                      { rx: outerR * 0.76, ry: outerR * 0.28, tilt: 0.54, speed: -0.82, col: 1 },
-                      { rx: outerR * 0.68, ry: outerR * 0.25, tilt: 1.24, speed: 1.18, col: 2 },
-                    ];
-
-              orbitConfigs.forEach((orb, idx) => {
-                const [cr, cg, cb] = curRgb[orb.col].map(Math.round);
-                const headAngle = phase * orb.speed + idx * 2.09;
-                const span = Math.PI * 1.12;
-                const steps = 36;
-                ctx.save();
-                ctx.translate(cx, cy);
-                ctx.rotate(orb.tilt + Math.sin(phase * 0.22 + idx) * 0.08);
-                for (let s = 0; s < steps; s++) {
-                  const t0 = s / steps;
-                  const t1 = (s + 1) / steps;
-                  const a0 = headAngle - span * (1 - t0);
-                  const a1 = headAngle - span * (1 - t1);
-                  const fade = Math.pow(t1, 1.85) * (0.34 + combinedLevel * 0.54);
-                  ctx.beginPath();
-                  ctx.moveTo(Math.cos(a0) * orb.rx, Math.sin(a0) * orb.ry);
-                  ctx.lineTo(Math.cos(a1) * orb.rx, Math.sin(a1) * orb.ry);
-                  ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${fade.toFixed(3)})`;
-                  ctx.lineWidth = 0.85 + t1 * (1.2 + combinedLevel * 1.2);
-                  ctx.stroke();
-                }
-                // Orbiting luminous spark
-                const sx = Math.cos(headAngle) * orb.rx;
-                const sy = Math.sin(headAngle) * orb.ry;
-                const spR = 2.6 + combinedLevel * 2.8;
-                const spGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, spR * 2.2);
-                spGrad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
-                spGrad.addColorStop(0.4, `rgba(${cr}, ${cg}, ${cb}, 0.78)`);
-                spGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-                ctx.fillStyle = spGrad;
+              // Center fluctuating organic harmonic ribbons
+              ctx.save();
+              ctx.globalCompositeOperation = "lighter";
+              const pts = 72;
+              for (let i = 0; i < 3; i++) {
+                const [cr, cg, cb] = curRgb[i].map(Math.round);
+                const baseR = outerR * (0.46 - i * 0.05);
+                const ribbonPhase = phase * (1 + i * 0.28) + i * 2.1;
                 ctx.beginPath();
-                ctx.arc(sx, sy, spR * 2.2, 0, Math.PI * 2);
+                for (let p = 0; p <= pts; p++) {
+                  const theta = (p / pts) * Math.PI * 2;
+                  const band = i === 0 ? audio.low : i === 1 ? audio.mid : audio.high;
+                  const harmonic1 = Math.sin(theta * (3 + i) + ribbonPhase) * (5 + (energy + band * 0.45) * 16);
+                  const harmonic2 = Math.cos(theta * (2 + i) - ribbonPhase * 1.25) * (3.5 + energy * 10);
+                  const r = Math.min(outerR * 0.86, baseR + harmonic1 + harmonic2);
+                  const x = cx + Math.cos(theta) * r;
+                  const y = cy + Math.sin(theta) * r;
+                  if (p === 0) ctx.moveTo(x, y);
+                  else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+                const grad = ctx.createLinearGradient(
+                  cx - baseR * Math.cos(ribbonPhase * 0.5),
+                  cy - baseR * Math.sin(ribbonPhase * 0.5),
+                  cx + baseR * Math.cos(ribbonPhase * 0.5),
+                  cy + baseR * Math.sin(ribbonPhase * 0.5)
+                );
+                grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.50)`);
+                grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, 0.22)`);
+                grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.02)`);
+                ctx.fillStyle = grad;
                 ctx.fill();
-                ctx.restore();
-              });
+              }
+              ctx.restore();
 
-              // 4. Tapered silk soundwave filaments fading cleanly to transparent ends
+              // Tapered center silk soundwave filaments
               const spanR = outerR * 0.84;
               for (let lw = 0; lw < 3; lw++) {
-                const waveAmp = (3.5 + energy * 18) * (1 - lw * 0.22);
+                const waveAmp = (4 + energy * 20) * (1 - lw * 0.22);
                 const waveFreq = 0.048 + lw * 0.015;
                 const speedMult = 1.6 + lw * 0.45;
                 ctx.beginPath();
@@ -1158,22 +1212,22 @@
                   else ctx.lineTo(x, y);
                 }
                 const waveGrad = ctx.createLinearGradient(cx - spanR, cy, cx + spanR, cy);
-                const midAlpha = Math.min(0.95, 0.46 + combinedLevel * 0.45 - lw * 0.10);
+                const midAlpha = Math.min(0.95, 0.50 + combinedLevel * 0.44 - lw * 0.10);
                 waveGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
                 waveGrad.addColorStop(0.24, `rgba(255, 255, 255, ${(midAlpha * 0.65).toFixed(3)})`);
                 waveGrad.addColorStop(0.5, `rgba(255, 255, 255, ${midAlpha.toFixed(3)})`);
                 waveGrad.addColorStop(0.76, `rgba(255, 255, 255, ${(midAlpha * 0.65).toFixed(3)})`);
                 waveGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
                 ctx.strokeStyle = waveGrad;
-                ctx.lineWidth = lw === 0 ? 1.8 + combinedLevel * 1.2 : 1.0;
+                ctx.lineWidth = lw === 0 ? 1.9 + combinedLevel * 1.2 : 1.0;
                 ctx.stroke();
               }
 
-              // 5. Soft glowing core (no border!)
-              const coreR = outerR * (0.16 + combinedLevel * 0.08);
+              // Soft luminous core
+              const coreR = outerR * (0.18 + combinedLevel * 0.09);
               const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 2.2);
-              coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.88)");
-              coreGrad.addColorStop(0.42, `rgba(${r0}, ${g0}, ${b0}, ${(0.28 + combinedLevel * 0.30).toFixed(3)})`);
+              coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.90)");
+              coreGrad.addColorStop(0.42, `rgba(${r0}, ${g0}, ${b0}, ${(0.30 + combinedLevel * 0.30).toFixed(3)})`);
               coreGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
               ctx.fillStyle = coreGrad;
               ctx.beginPath();
@@ -1187,7 +1241,298 @@
         }
 
         // ------------------------------------------------------------------
-        // 5. Ambient Floating Energy Particles (reacts to user voice ONLY)
+        // 5. AI COMPANION MODE — Extracted final.webp 60 FPS Rigged Shader
+        //    - 100% transparent background (zero card/box!)
+        //    - Smooth feathered radial + bottom alpha fade (zero hard circle!)
+        //    - Continuous human-like hair sway, blinks, gaze, brows, breathing,
+        //      head tilt, jhumka sway & audio-reactive lip-sync!
+        //    - Exact measured UVs: L_iris=(0.434,0.316), R_iris=(0.565,0.317),
+        //      Mouth=(0.500,0.433), eyelid skin=(0.925,0.678,0.624)
+        // ------------------------------------------------------------------
+        function startCompanionEngine() {
+          if (!COMPANION_SRC) return;
+          const gl = companionCanvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true });
+          if (!gl) return;
+
+          const VS = `
+            attribute vec2 aUv;
+            uniform float uTime;
+            uniform float uBreath;
+            uniform float uHeadTilt;
+            uniform vec2 uHeadShift;
+            uniform float uHairEnergy;
+            varying vec2 vUv;
+            void main() {
+              vUv = aUv;
+              vec2 p = aUv;
+              float absX = abs(aUv.x - 0.5);
+              // Continuous flowing lavender-pink bob hair motion (gentle left/right strands)
+              float hairX = smoothstep(0.10, 0.19, absX) * (1.0 - smoothstep(0.56, 0.64, aUv.y)) * smoothstep(0.08, 0.24, aUv.y);
+              float hang = smoothstep(0.18, 0.54, aUv.y);
+              float wave = sin(uTime * 1.65 - aUv.y * 8.5 + (aUv.x < 0.5 ? 0.0 : 1.7)) * 0.0115 * uHairEnergy;
+              float micro = sin(uTime * 2.8 - aUv.y * 14.0) * 0.0038 * uHairEnergy;
+              p.x += hairX * hang * (wave + micro);
+              p.y += hairX * hang * sin(uTime * 1.3 - aUv.y * 6.0) * 0.0032 * uHairEnergy;
+
+              // Subtle jhumka earring sway below ears
+              float jhumka = (smoothstep(0.32, 0.36, aUv.x) * (1.0 - smoothstep(0.41, 0.44, aUv.x))
+                            + smoothstep(0.56, 0.59, aUv.x) * (1.0 - smoothstep(0.64, 0.68, aUv.x)))
+                            * smoothstep(0.38, 0.41, aUv.y) * (1.0 - smoothstep(0.48, 0.52, aUv.y));
+              p.x += jhumka * sin(uTime * 2.4 + (aUv.x < 0.5 ? 0.0 : 0.9)) * 0.0042 * (0.7 + uHairEnergy * 0.5);
+
+              // Subtle breathing chest/shoulder lift
+              float bodyW = smoothstep(0.52, 0.72, aUv.y);
+              p.y -= bodyW * uBreath * 0.008;
+
+              // Gentle head tilt & micro sway
+              float headW = 1.0 - smoothstep(0.48, 0.62, aUv.y);
+              vec2 hPivot = vec2(0.5, 0.50);
+              vec2 hd = p - hPivot;
+              float c = cos(uHeadTilt * headW);
+              float s = sin(uHeadTilt * headW);
+              p = hPivot + vec2(hd.x * c - hd.y * s, hd.x * s + hd.y * c) + uHeadShift * headW;
+
+              gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+            }
+          `;
+
+          const FS = `
+            precision mediump float;
+            varying vec2 vUv;
+            uniform sampler2D uTex;
+            uniform float uTime;
+            uniform float uBlink;
+            uniform vec2 uGaze;
+            uniform float uMouthOpen;
+            uniform float uBrowLift;
+            uniform vec3 uStateCol;
+            uniform float uStateEnergy;
+
+            vec4 sampleEye(vec2 uv, vec2 center, float blink) {
+              vec2 d = (uv - center) / vec2(0.036, 0.022);
+              float mask = 1.0 - smoothstep(0.75, 1.15, length(d));
+              // Slight iris gaze shift inside eye socket
+              vec2 gUv = uv - uGaze * vec2(0.0045, 0.0030) * mask;
+              vec4 col = texture2D(uTex, clamp(gUv, 0.0, 1.0));
+              // Natural sweeping upper eyelid close during blink
+              if (blink > 0.02 && mask > 0.01) {
+                float lidEdge = mix(center.y - 0.019, center.y + 0.016, blink);
+                float inLid = 1.0 - smoothstep(lidEdge - 0.004, lidEdge + 0.005, uv.y);
+                float lashBand = smoothstep(lidEdge - 0.004, lidEdge, uv.y) * (1.0 - smoothstep(lidEdge, lidEdge + 0.006, uv.y));
+                vec3 skin = vec3(0.925, 0.678, 0.624);
+                vec3 lash = vec3(0.18, 0.12, 0.20);
+                float shade = 0.88 + 0.12 * smoothstep(center.y - 0.018, lidEdge, uv.y);
+                vec3 lidCol = mix(skin * shade, lash, lashBand * 0.85);
+                col.rgb = mix(col.rgb, lidCol, inLid * mask * smoothstep(0.0, 0.25, blink));
+              }
+              return col;
+            }
+
+            void main() {
+              vec2 uv = vUv;
+
+              // Expressive eyebrow micro-lift
+              float browMask = smoothstep(0.24, 0.26, uv.y) * (1.0 - smoothstep(0.285, 0.305, uv.y))
+                             * (smoothstep(0.37, 0.40, uv.x) * (1.0 - smoothstep(0.60, 0.63, uv.x)));
+              uv.y += browMask * uBrowLift * 0.0065;
+
+              // Eyes blink & gaze
+              vec4 base = texture2D(uTex, clamp(uv, 0.0, 1.0));
+              vec2 lEye = vec2(0.434, 0.316);
+              vec2 rEye = vec2(0.565, 0.317);
+              if (length((uv - lEye) / vec2(0.044, 0.030)) < 1.2) {
+                base = sampleEye(uv, lEye, uBlink);
+              } else if (length((uv - rEye) / vec2(0.044, 0.030)) < 1.2) {
+                base = sampleEye(uv, rEye, uBlink);
+              }
+
+              // Natural audio-reactive lip-sync around measured mouth center (0.500, 0.433)
+              vec2 mCenter = vec2(0.500, 0.433);
+              float mHalfW = 0.040;
+              float mHalfH = 0.003 + uMouthOpen * 0.021;
+              vec2 md = (uv - mCenter) / vec2(mHalfW, max(0.005, mHalfH));
+              float openMask = (1.0 - smoothstep(0.72, 1.05, length(md))) * smoothstep(0.03, 0.16, uMouthOpen);
+              if (openMask > 0.01 && base.a > 0.4) {
+                // Dark warm oral cavity + soft upper teeth gleam + subtle rose tongue
+                float cavDepth = clamp((uv.y - (mCenter.y - mHalfH)) / (2.0 * mHalfH), 0.0, 1.0);
+                vec3 cavity = vec3(0.32, 0.09, 0.12);
+                float teethBand = (1.0 - smoothstep(0.18, 0.42, cavDepth)) * smoothstep(0.02, 0.18, cavDepth) * smoothstep(0.16, 0.50, uMouthOpen);
+                float tongueBand = smoothstep(0.58, 0.88, cavDepth) * (1.0 - abs(md.x) * 0.55);
+                vec3 inner = mix(cavity, vec3(0.95, 0.91, 0.90), teethBand * 0.78);
+                inner = mix(inner, vec3(0.84, 0.38, 0.44), tongueBand * 0.62);
+                base.rgb = mix(base.rgb, inner, openMask * 0.92);
+              }
+
+              // Subtle holographic state rim shimmer matching the 8 colors (keeps likeness natural!)
+              float rimGlow = (1.0 - smoothstep(0.0, 0.14, abs(uv.x - 0.5) - 0.24)) * 0.0;
+              float collarGlow = smoothstep(0.52, 0.78, uv.y) * smoothstep(0.04, 0.28, abs(uv.x - 0.5));
+              base.rgb += uStateCol * collarGlow * (0.04 + uStateEnergy * 0.09) * base.a;
+              base.rgb += uStateCol * rimGlow;
+
+              // CRITICAL: Smooth feathered holographic edge fade — ZERO hard circle, ZERO sharp waist cut!
+              vec2 rPos = (vUv - vec2(0.50, 0.44)) / vec2(0.46, 0.48);
+              float radialFeather = 1.0 - smoothstep(0.68, 1.02, length(rPos));
+              float bottomFeather = 1.0 - smoothstep(0.76, 0.95, vUv.y);
+              float sideFeather = smoothstep(0.04, 0.16, vUv.x) * (1.0 - smoothstep(0.84, 0.96, vUv.x));
+              float featherAlpha = radialFeather * bottomFeather * sideFeather;
+
+              float finalA = base.a * featherAlpha;
+              gl_FragColor = vec4(base.rgb * finalA, finalA);
+            }
+          `;
+
+          const compile = (type, src) => {
+            const sh = gl.createShader(type);
+            gl.shaderSource(sh, src);
+            gl.compileShader(sh);
+            return sh;
+          };
+          const prog = gl.createProgram();
+          gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+          gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+          gl.linkProgram(prog);
+          gl.useProgram(prog);
+
+          // Subdivided quad grid (28x28) for silky-smooth hair sway & breathing deformation
+          const N = 28;
+          const verts = [];
+          const idx = [];
+          for (let y = 0; y <= N; y++) {
+            for (let x = 0; x <= N; x++) verts.push(x / N, y / N);
+          }
+          for (let y = 0; y < N; y++) {
+            for (let x = 0; x < N; x++) {
+              const i0 = y * (N + 1) + x;
+              idx.push(i0, i0 + 1, i0 + N + 1, i0 + 1, i0 + N + 2, i0 + N + 1);
+            }
+          }
+          const vBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, vBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+          const iBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, iBuf);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+          const aUv = gl.getAttribLocation(prog, "aUv");
+          gl.enableVertexAttribArray(aUv);
+          gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 8, 0);
+
+          const uTime = gl.getUniformLocation(prog, "uTime");
+          const uBreath = gl.getUniformLocation(prog, "uBreath");
+          const uHeadTilt = gl.getUniformLocation(prog, "uHeadTilt");
+          const uHeadShift = gl.getUniformLocation(prog, "uHeadShift");
+          const uHairEnergy = gl.getUniformLocation(prog, "uHairEnergy");
+          const uBlink = gl.getUniformLocation(prog, "uBlink");
+          const uGaze = gl.getUniformLocation(prog, "uGaze");
+          const uMouthOpen = gl.getUniformLocation(prog, "uMouthOpen");
+          const uBrowLift = gl.getUniformLocation(prog, "uBrowLift");
+          const uStateCol = gl.getUniformLocation(prog, "uStateCol");
+          const uStateEnergy = gl.getUniformLocation(prog, "uStateEnergy");
+          const uTex = gl.getUniformLocation(prog, "uTex");
+          gl.uniform1i(uTex, 0);
+
+          const tex = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+
+          let ready = false;
+          const img = new Image();
+          img.onload = () => {
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+            ready = true;
+          };
+          img.src = COMPANION_SRC;
+
+          const resize = () => {
+            const rect = companionCanvas.getBoundingClientRect();
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const dim = Math.max(96, Math.round(Math.max(rect.width || 196, rect.height || 196) * dpr));
+            if (companionCanvas.width !== dim || companionCanvas.height !== dim) {
+              companionCanvas.width = dim; companionCanvas.height = dim;
+            }
+            gl.viewport(0, 0, companionCanvas.width, companionCanvas.height);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+          };
+          resize();
+          new ResizeObserver(resize).observe(companionCanvas);
+
+          const ptr = { x: 0, y: 0 };
+          window.addEventListener("pointermove", (e) => {
+            const r = stageBtn.getBoundingClientRect();
+            ptr.x = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / Math.max(140, r.width)));
+            ptr.y = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height * 0.35)) / Math.max(140, r.height)));
+          }, { passive: true });
+
+          let simT = Math.random() * 6;
+          let blinkAmt = 0, blinkPhase = "open", blinkTimer = 2.6 + Math.random() * 2.2;
+          let smoothMouth = 0, smoothTilt = 0, smoothBrow = 0;
+          let gazeX = 0, gazeY = 0;
+          let lastTs = performance.now();
+
+          const frame = (now) => {
+            const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+            lastTs = now;
+            simT += dt;
+
+            if (avatarMode === "companion" && ready) {
+              const sk = getActiveStateKey();
+              const meta = EIGHT_STATES[sk] || EIGHT_STATES.idle;
+              const pal = getBlendedPalette(sk);
+
+              // Natural human blinking cycle
+              blinkTimer -= dt;
+              if (blinkPhase === "open" && blinkTimer <= 0) blinkPhase = "closing";
+              if (blinkPhase === "closing") {
+                blinkAmt += dt * 11.5;
+                if (blinkAmt >= 1) { blinkAmt = 1; blinkPhase = "opening"; }
+              } else if (blinkPhase === "opening") {
+                blinkAmt -= dt * 7.8;
+                if (blinkAmt <= 0) { blinkAmt = 0; blinkPhase = "open"; blinkTimer = 2.5 + Math.random() * 3.4; }
+              }
+
+              // Audio-reactive lip-sync + natural head sway + eyebrow lift
+              const talkLevel = audio.active ? Math.max(audio.smoothRms, audio.peak * 0.6) : 0;
+              const targetMouth = talkLevel > 0.015
+                ? Math.min(1, talkLevel * 1.45 * (0.72 + 0.28 * Math.sin(simT * 14.0)))
+                : (sk === "input" && audio.smoothMic > 0.14 ? Math.min(0.24, audio.smoothMic * 0.30) : 0);
+              smoothMouth += (targetMouth - smoothMouth) * (1 - Math.exp(-dt * 20));
+
+              const targetTilt = Math.sin(simT * 0.72) * 0.032 + (sk === "input" ? 0.045 : sk === "processing" ? -0.035 : 0);
+              smoothTilt += (targetTilt - smoothTilt) * (1 - Math.exp(-dt * 4.5));
+
+              const targetBrow = talkLevel > 0.12 ? Math.min(1, talkLevel * 1.1) : (sk === "input" ? 0.35 : sk === "warning" ? -0.25 : 0);
+              smoothBrow += (targetBrow - smoothBrow) * (1 - Math.exp(-dt * 6.5));
+
+              gazeX += (ptr.x - gazeX) * (1 - Math.exp(-dt * 6.0));
+              gazeY += (ptr.y - gazeY) * (1 - Math.exp(-dt * 6.0));
+
+              gl.clearColor(0, 0, 0, 0);
+              gl.clear(gl.COLOR_BUFFER_BIT);
+              gl.uniform1f(uTime, simT);
+              gl.uniform1f(uBreath, Math.sin(simT * 1.55) * 0.5 + 0.5);
+              gl.uniform1f(uHeadTilt, smoothTilt);
+              gl.uniform2f(uHeadShift, Math.sin(simT * 0.52) * 0.0045, Math.sin(simT * 1.05) * 0.0035 + talkLevel * 0.005);
+              gl.uniform1f(uHairEnergy, 0.92 + Math.max(talkLevel, audio.smoothMic) * 0.85 + (sk === "processing" ? 0.35 : 0));
+              gl.uniform1f(uBlink, blinkAmt);
+              gl.uniform2f(uGaze, gazeX, gazeY);
+              gl.uniform1f(uMouthOpen, smoothMouth);
+              gl.uniform1f(uBrowLift, smoothBrow);
+              gl.uniform3f(uStateCol, pal[0][0] / 255, pal[0][1] / 255, pal[0][2] / 255);
+              gl.uniform1f(uStateEnergy, Math.min(1, meta.ampBase + Math.max(talkLevel, audio.smoothMic)));
+              gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+            }
+            requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        }
+
+        // ------------------------------------------------------------------
+        // 6. Floating 8-Color Bokeh Particles Layer (ALWAYS kept in BOTH modes!)
         // ------------------------------------------------------------------
         function startParticlesLayer() {
           const ctx = particlesCanvas.getContext("2d");
@@ -1196,26 +1541,26 @@
           const resize = () => {
             const rect = particlesCanvas.getBoundingClientRect();
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            particlesCanvas.width = Math.max(96, Math.round(rect.width * dpr));
-            particlesCanvas.height = Math.max(96, Math.round(rect.height * dpr));
+            particlesCanvas.width = Math.max(96, Math.round((rect.width || 220) * dpr));
+            particlesCanvas.height = Math.max(96, Math.round((rect.height || 220) * dpr));
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           };
           resize();
           new ResizeObserver(resize).observe(particlesCanvas);
 
-          const COUNT = 28;
+          const COUNT = 32;
           const motes = [];
           const spawn = (init = false) => {
             const ang = Math.random() * Math.PI * 2;
-            const dist = init ? 0.18 + Math.random() * 0.32 : 0.18 + Math.random() * 0.14;
+            const dist = init ? 0.24 + Math.random() * 0.26 : 0.24 + Math.random() * 0.14;
             return {
               ang,
               dist,
-              vDist: 0.045 + Math.random() * 0.065,
-              vAng: (Math.random() - 0.5) * 0.55,
-              r: 1.2 + Math.random() * 2.0,
-              life: init ? Math.random() * 2.8 : 0,
-              maxLife: 2.2 + Math.random() * 2.4,
+              vDist: 0.036 + Math.random() * 0.055,
+              vAng: (Math.random() - 0.5) * 0.42,
+              r: 1.4 + Math.random() * 2.4,
+              life: init ? Math.random() * 3.0 : 0,
+              maxLife: 2.6 + Math.random() * 2.6,
             };
           };
           for (let i = 0; i < COUNT; i++) motes.push(spawn(true));
@@ -1228,56 +1573,52 @@
             lastTs = now;
 
             const rect = particlesCanvas.getBoundingClientRect();
-            const w = rect.width;
-            const h = rect.height;
+            const w = rect.width || 220;
+            const h = rect.height || 220;
             ctx.clearRect(0, 0, w, h);
 
-            if (visualMode === "both" && w > 0 && h > 0) {
-              const sk = getActiveStateKey();
-              const meta = EIGHT_STATES[sk] || EIGHT_STATES.idle;
-              const targetCol = meta.rgb[0];
-              const rate = 1 - Math.exp(-dt * 5.2);
-              colR += (targetCol[0] - colR) * rate;
-              colG += (targetCol[1] - colG) * rate;
-              colB += (targetCol[2] - colB) * rate;
+            const sk = getActiveStateKey();
+            const pal = getBlendedPalette(sk)[0];
+            const rate = 1 - Math.exp(-dt * 5.0);
+            colR += (pal[0] - colR) * rate;
+            colG += (pal[1] - colG) * rate;
+            colB += (pal[2] - colB) * rate;
 
-              // Calm/still while Holi speaks; reactive exclusively to user voice input
-              const holiSpeaking = audio.active && (audio.source === "tts" || audio.smoothRms > 0.02);
-              const vol = holiSpeaking ? 0 : audio.smoothMic;
-              const speedMul = holiSpeaking ? 0.12 : 0.45 + vol * 2.6;
+            const holiSpeaking = audio.active && (audio.source === "tts" || audio.smoothRms > 0.02);
+            const vol = holiSpeaking ? 0 : audio.smoothMic;
+            const speedMul = holiSpeaking ? 0.22 : 0.48 + vol * 2.6;
 
-              const aRect = orbitBtn.getBoundingClientRect();
-              const cx = aRect.left - rect.left + aRect.width * 0.5;
-              const cy = aRect.top - rect.top + aRect.height * 0.5;
-              const baseR = Math.min(aRect.width, aRect.height) * 0.96;
+            const aRect = stageBtn.getBoundingClientRect();
+            const cx = aRect.left - rect.left + aRect.width * 0.5;
+            const cy = aRect.top - rect.top + aRect.height * 0.46;
+            const baseR = Math.min(aRect.width || 196, aRect.height || 196) * 0.96;
 
-              ctx.save();
-              ctx.globalCompositeOperation = "lighter";
-              for (let i = 0; i < motes.length; i++) {
-                const m = motes[i];
-                m.life += dt * speedMul;
-                m.ang += m.vAng * dt * speedMul;
-                m.dist += m.vDist * dt * speedMul;
-                if (m.life >= m.maxLife || m.dist > 0.54) {
-                  motes[i] = spawn(false);
-                  continue;
-                }
-                const env = Math.sin((m.life / m.maxLife) * Math.PI);
-                const px = cx + Math.cos(m.ang) * (baseR * m.dist);
-                const py = cy + Math.sin(m.ang) * (baseR * m.dist);
-                const alpha = Math.min(1, env * (0.28 + vol * 0.65));
-                const gr = m.r * (1.8 + vol * 1.6);
-                const grad = ctx.createRadialGradient(px, py, 0, px, py, gr);
-                grad.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
-                grad.addColorStop(0.4, `rgba(${Math.round(colR)}, ${Math.round(colG)}, ${Math.round(colB)}, ${(alpha * 0.68).toFixed(3)})`);
-                grad.addColorStop(1, "rgba(0, 0, 0, 0)");
-                ctx.fillStyle = grad;
-                ctx.beginPath();
-                ctx.arc(px, py, gr, 0, Math.PI * 2);
-                ctx.fill();
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            for (let i = 0; i < motes.length; i++) {
+              const m = motes[i];
+              m.life += dt * speedMul;
+              m.ang += m.vAng * dt * speedMul;
+              m.dist += m.vDist * dt * speedMul;
+              if (m.life >= m.maxLife || m.dist > 0.54) {
+                motes[i] = spawn(false);
+                continue;
               }
-              ctx.restore();
+              const env = Math.sin((m.life / m.maxLife) * Math.PI);
+              const px = cx + Math.cos(m.ang) * (baseR * m.dist);
+              const py = cy + Math.sin(m.ang) * (baseR * m.dist);
+              const alpha = Math.min(1, env * (0.34 + vol * 0.58));
+              const gr = m.r * (1.85 + vol * 1.45);
+              const grad = ctx.createRadialGradient(px, py, 0, px, py, gr);
+              grad.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
+              grad.addColorStop(0.38, `rgba(${Math.round(colR)}, ${Math.round(colG)}, ${Math.round(colB)}, ${(alpha * 0.76).toFixed(3)})`);
+              grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+              ctx.fillStyle = grad;
+              ctx.beginPath();
+              ctx.arc(px, py, gr, 0, Math.PI * 2);
+              ctx.fill();
             }
+            ctx.restore();
 
             requestAnimationFrame(tick);
           };
@@ -1285,6 +1626,7 @@
         }
 
         startOrbitEngine();
+        startCompanionEngine();
         startParticlesLayer();
       })();
     </script>

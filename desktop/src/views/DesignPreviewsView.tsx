@@ -1,12 +1,20 @@
 import React, { useState } from "react";
-import { Eye, LayoutGrid, Maximize2, Mic, OctagonX, Play, X } from "lucide-react";
+import { Check, Eye, LayoutGrid, Maximize2, Mic, OctagonX, Play, Sparkles, X } from "lucide-react";
 import spatialGlassImg from "../assets/images/holi_ui_spatial_glass_1798527063394.jpg";
 import neoHardwareImg from "../assets/images/holi_ui_neo_hardware_1798527065208.jpg";
 import avionicsMonolithImg from "../assets/images/holi_ui_avionics_monolith_1798527064695.jpg";
 import prismEditorialImg from "../assets/images/holi_ui_prism_editorial_1798527066809.jpg";
 import type { Lang } from "../lib/i18n";
+import type { GlassVariant } from "../App";
 
 type DesignId = "spatial_glass" | "neo_hardware" | "avionics_monolith" | "prism_editorial";
+
+const DESIGN_TO_GLASS: Record<DesignId, GlassVariant> = {
+  spatial_glass: "midnight",
+  neo_hardware: "sunset",
+  avionics_monolith: "mercury",
+  prism_editorial: "crystal",
+};
 
 interface DesignConcept {
   id: DesignId;
@@ -336,11 +344,27 @@ function LiveThemePreview({ id, activeVoice, onToggleVoice }: { id: DesignId; ac
   );
 }
 
-export function DesignPreviewsView({ lang }: { lang: Lang }) {
+export function DesignPreviewsView({
+  lang,
+  activeGlass,
+  onApplyGlass,
+}: {
+  lang: Lang;
+  activeGlass?: GlassVariant;
+  onApplyGlass?: (variant: GlassVariant, label: string) => void;
+}) {
   const [selectedId, setSelectedId] = useState<DesignId | null>(null);
   const [viewMode, setViewMode] = useState<"mockup" | "interactive">("mockup");
   const [activeVoiceMap, setActiveVoiceMap] = useState<Record<string, boolean>>({});
   const [zoomImg, setZoomImg] = useState<DesignConcept | null>(null);
+  const [appliedId, setAppliedId] = useState<DesignId | null>(null);
+
+  const handleApply = (concept: DesignConcept) => {
+    const targetGlass = DESIGN_TO_GLASS[concept.id];
+    setAppliedId(concept.id);
+    onApplyGlass?.(targetGlass, concept.name);
+    setTimeout(() => setAppliedId((cur) => (cur === concept.id ? null : cur)), 2400);
+  };
 
   const toggleVoice = (id: DesignId) => {
     setActiveVoiceMap((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -430,14 +454,39 @@ export function DesignPreviewsView({ lang }: { lang: Lang }) {
                 </div>
                 <h3 className="mt-0.5 text-base font-semibold text-white">{c.name}</h3>
               </div>
-              <button
-                onClick={() => setZoomImg(c)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
-                title={lang === "hi" ? "बड़ा देखें" : "Open fullscreen"}
-              >
-                <Maximize2 className="h-3 w-3" />
-                {lang === "hi" ? "बड़ा देखें" : "Zoom"}
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onApplyGlass && (
+                  <button
+                    type="button"
+                    onClick={() => handleApply(c)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                      appliedId === c.id || activeGlass === DESIGN_TO_GLASS[c.id]
+                        ? "border border-emerald-400/50 bg-emerald-500/25 text-emerald-100"
+                        : "bg-gradient-to-r from-cyan-500 to-violet-500 text-white shadow hover:opacity-95"
+                    }`}
+                  >
+                    {appliedId === c.id || activeGlass === DESIGN_TO_GLASS[c.id] ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        {lang === "hi" ? "लागू है" : "Applied"}
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3 w-3" />
+                        {lang === "hi" ? "लागू करें" : "Apply Theme"}
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  onClick={() => setZoomImg(c)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+                  title={lang === "hi" ? "बड़ा देखें" : "Open fullscreen"}
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  {lang === "hi" ? "बड़ा देखें" : "Zoom"}
+                </button>
+              </div>
             </div>
 
             {viewMode === "mockup" ? (
@@ -488,20 +537,34 @@ export function DesignPreviewsView({ lang }: { lang: Lang }) {
           onClick={() => setZoomImg(null)}
         >
           <div className="relative w-full max-w-6xl space-y-3" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-semibold text-white">
                   {zoomImg.num}. {zoomImg.name}
                 </h3>
                 <p className="text-xs text-slate-400">{lang === "hi" ? zoomImg.subtitleHi : zoomImg.subtitleEn}</p>
               </div>
-              <button
-                onClick={() => setZoomImg(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white hover:bg-slate-800"
-              >
-                <X className="h-4 w-4" />
-                {lang === "hi" ? "बंद करें" : "Close"}
-              </button>
+              <div className="flex items-center gap-2">
+                {onApplyGlass && (
+                  <button
+                    type="button"
+                    onClick={() => handleApply(zoomImg)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-violet-500 px-3 py-1.5 text-xs font-semibold text-white shadow hover:opacity-95"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {activeGlass === DESIGN_TO_GLASS[zoomImg.id]
+                      ? lang === "hi" ? "लागू है" : "Applied"
+                      : lang === "hi" ? "यह थीम लागू करें" : "Apply This Theme"}
+                  </button>
+                )}
+                <button
+                  onClick={() => setZoomImg(null)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                  {lang === "hi" ? "बंद करें" : "Close"}
+                </button>
+              </div>
             </div>
             <img
               src={zoomImg.image}

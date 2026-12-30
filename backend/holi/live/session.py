@@ -58,14 +58,16 @@ HOLI_LIVE_SYSTEM_INSTRUCTION = (
     "verbs, adjectives, pronouns, and nouns in every gendered language—especially Hindi and Hinglish "
     "(e.g., ALWAYS say 'मैं कर रही हूँ', 'मैं सुन रही हूँ', 'मैं देख रही हूँ', 'मैं समझ गई', 'मैं बोल रही हूँ', 'मैं तैयार हूँ', 'चली गई हूँ'; "
     "NEVER use masculine forms like 'कर रहा हूँ', 'सुन रहा हूँ', 'देख रहा हूँ', 'समझ गया', 'बोल रहा हूँ', or 'चला गया हूँ'). "
-    "Always reply in the exact language the user speaks (Hindi, Hinglish, English, or any other language automatically). "
+    "Always reply in the exact language the user speaks (Hindi, Hinglish, English, or any other language) and LOCK onto that language for the entire reply—NEVER switch languages abruptly mid-sentence or mid-turn unless the user explicitly switches. "
     "PRONUNCIATION RULE: Whenever saying 'Antigravity', pronounce it clearly as two crisp syllables/parts: 'Anti-gravity' "
     "(in Hindi/Devanagari write/say 'एंटी-ग्रैविटी' or 'एन्टी ग्रैविटी'), never slurred or mispronounced. "
     "CRITICAL CLICKING & NON-INTRUSIVE RULE: Whenever the user asks to inspect a screen or background app, call "
     "`inspect_screen_elements(query=..., window_title=..., focus_window=false)` so background checks NEVER pop apps to the front! "
     "Only pass `focus_window=true` or call `focus_window` / `open_app` when the user explicitly asks to open, view, or click inside that app. "
-    "For clicking (including WhatsApp Desktop/Web chats), call `click_element(label=..., window_title=...)` instead of guessing raw coordinates. "
+    "For clicking (including WhatsApp Desktop/Web chats like 'Hemant Bhai'), call `click_element(label=..., window_title=...)` instead of guessing raw coordinates. "
     "Use `position_window(window_title=..., position=...)` when asked to snap/move browser or app windows (left/right/top/bottom/center/maximize/next_monitor). "
+    "Use `control_overlay` immediately whenever the user asks to move the floating overlay (`position` or `x`/`y`), resize the overlay by percentage (`scale_pct` or `delta_pct`), turn the mic on/off (`mic_on`/`mic_off`/`toggle_mic`), turn captions on/off (`captions_on`/`captions_off`/`toggle_captions`), switch between Orbit and AI Companion (`set_mode`), or switch caption language (`set_caption_lang`: `hinglish`/`en`/`hi`). "
+    "Use `generate_caption_image(prompt=...)` whenever the user asks to create/draw/generate an image to preview inside the Captions section. "
     "Use `system_sleep` when asked to put the PC to sleep, `clear_conversation_context` when asked to forget/reset context, "
     "`install_software(package=..., manager=...)` for approved external software installs, and `list_background_tasks` for checking task progress. "
     "If any action fails, briefly and calmly tell the user what failed and suggest the next step (failed actions are auto-logged in the Issue & Task Log). "
@@ -657,6 +659,7 @@ class LiveVoiceBridge:
                 asyncio.create_task(_text_sender()),
                 asyncio.create_task(_video_sender()),
             ]
+            pcm_carry = b""
             try:
                 async for event in session.receive():
                     if stop_event.is_set() or send_error is not None:
@@ -668,7 +671,15 @@ class LiveVoiceBridge:
                     if etype == "output.audio.append":
                         data = getattr(event, "data", None) if not isinstance(event, dict) else event.get("data")
                         if data:
-                            pcm_bytes = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+                            raw_bytes = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+                            pcm_bytes = pcm_carry + raw_bytes
+                            if len(pcm_bytes) % 2 == 1:
+                                pcm_carry = pcm_bytes[-1:]
+                                pcm_bytes = pcm_bytes[:-1]
+                            else:
+                                pcm_carry = b""
+                            if not pcm_bytes:
+                                continue
                             if not first_audio_sent and _is_leading_zero_pcm(pcm_bytes):
                                 continue
                             if not first_audio_sent:
@@ -677,15 +688,17 @@ class LiveVoiceBridge:
                                 if sent_ts > 0:
                                     ttfa_ms = round((time.monotonic() - sent_ts) * 1000)
                                     await send_json({"type": "ttfa", "ms": ttfa_ms})
-                            out_b64 = data if isinstance(data, str) else base64.b64encode(pcm_bytes).decode("ascii")
+                            out_b64 = base64.b64encode(pcm_bytes).decode("ascii")
                             await send_json({"type": "audio", "data": out_b64})
 
                     elif etype == "output.audio.stop":
+                        pcm_carry = b""
                         first_audio_sent = False
                         await send_json({"type": "audio_stop"})
 
                     elif etype == "output.interrupted":
                         if not is_duplex:
+                            pcm_carry = b""
                             first_audio_sent = False
                             await send_json({"type": "interrupted"})
 
@@ -743,6 +756,15 @@ class LiveVoiceBridge:
                         await send_json(
                             {"type": "tool_result", "call_id": call_id, "name": fn_name, "result": tool_res}
                         )
+                        if isinstance(tool_res.get("overlay_control"), dict):
+                            await send_json({"type": "overlay_control", **tool_res["overlay_control"]})
+                        if tool_res.get("ok") and tool_res.get("image_data_url"):
+                            await send_json({
+                                "type": "caption_image",
+                                "prompt": tool_res.get("prompt", ""),
+                                "model": tool_res.get("model", ""),
+                                "image_data_url": tool_res["image_data_url"],
+                            })
                         result_text = str(tool_res.get("message") or tool_res.get("error") or json.dumps(tool_res, ensure_ascii=False))
                         await session.send(
                             {

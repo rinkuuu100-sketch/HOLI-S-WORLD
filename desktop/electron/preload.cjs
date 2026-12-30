@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("holiDesktop", {
   setOverlay: (enabled) => ipcRenderer.invoke("holi:set-overlay", Boolean(enabled)),
   sendOverlayState: (payload) => ipcRenderer.send("holi:overlay-state", payload),
   sendOverlayLip: (payload) => ipcRenderer.send("holi:overlay-lip", payload),
+  controlOverlay: (payload) => ipcRenderer.send("holi:overlay-control", payload),
   onOverlayAction: (cb) => {
     const handler = (_ev, action) => cb(action);
     ipcRenderer.on("holi:overlay-action", handler);

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { api, wsUrl } from "./lib/api";
 import { copy, type Lang } from "./lib/i18n";
+import type { CaptionLang } from "./lib/captionScript";
 import { Badge, riskTone } from "./components/Badge";
 import { getHologramMeta, type HologramState } from "./components/HoliHologram";
 import { PrismHomeView } from "./views/PrismHomeView";
@@ -45,19 +46,34 @@ type TabId =
   | "previews";
 
 export type GlassVariant = "aurora" | "crystal" | "mercury" | "prism_sync" | "sunset" | "emerald" | "midnight";
+export type OverlayMode = "orbit" | "companion";
 
-const GLASS_VARIATIONS: Array<{ id: GlassVariant; labelHi: string; labelEn: string; swatch: string }> = [
-  { id: "aurora", labelHi: "ऑरोरा ग्लास", labelEn: "Aurora Glass", swatch: "linear-gradient(135deg,#0D9488,#E97817)" },
-  { id: "crystal", labelHi: "क्रिस्टल मिस्ट", labelEn: "Crystal Mist", swatch: "linear-gradient(135deg,#E0F2FE,#FBCFE8)" },
-  { id: "mercury", labelHi: "मर्करी डार्क", labelEn: "Obsidian Mercury", swatch: "linear-gradient(135deg,#94A3B8,#1E293B)" },
-  { id: "prism_sync", labelHi: "प्रिज्म सिंक", labelEn: "Prism Sync", swatch: "linear-gradient(135deg,#E1306C,#4F46E5,#0D9488)" },
-  { id: "sunset", labelHi: "सनसेट एम्बर", labelEn: "Sunset", swatch: "linear-gradient(135deg,#F97316,#F43F5E)" },
-  { id: "emerald", labelHi: "एमरल्ड", labelEn: "Emerald", swatch: "linear-gradient(135deg,#10B981,#06B6D4)" },
-  { id: "midnight", labelHi: "मिडनाइट", labelEn: "Midnight", swatch: "linear-gradient(135deg,#6366F1,#A855F7)" },
+const GLASS_VARIATIONS: Array<{ id: GlassVariant; labelHi: string; labelEn: string; swatch: string; accentHex: string }> = [
+  { id: "aurora", labelHi: "ऑरोरा ग्लास", labelEn: "Aurora Glass", swatch: "linear-gradient(135deg,#0D9488,#E97817)", accentHex: "#0D9488" },
+  { id: "crystal", labelHi: "क्रिस्टल मिस्ट", labelEn: "Crystal Mist", swatch: "linear-gradient(135deg,#E0F2FE,#FBCFE8)", accentHex: "#38BDF8" },
+  { id: "mercury", labelHi: "मर्करी डार्क", labelEn: "Obsidian Mercury", swatch: "linear-gradient(135deg,#94A3B8,#1E293B)", accentHex: "#94A3B8" },
+  { id: "prism_sync", labelHi: "प्रिज्म सिंक", labelEn: "Prism Sync", swatch: "linear-gradient(135deg,#E1306C,#4F46E5,#0D9488)", accentHex: "#E1306C" },
+  { id: "sunset", labelHi: "सनसेट एम्बर", labelEn: "Sunset", swatch: "linear-gradient(135deg,#F97316,#F43F5E)", accentHex: "#F97316" },
+  { id: "emerald", labelHi: "एमरल्ड", labelEn: "Emerald", swatch: "linear-gradient(135deg,#10B981,#06B6D4)", accentHex: "#10B981" },
+  { id: "midnight", labelHi: "मिडनाइट", labelEn: "Midnight", swatch: "linear-gradient(135deg,#6366F1,#A855F7)", accentHex: "#8B5CF6" },
 ];
 
 export default function App() {
   const [lang, setLang] = useState<Lang>("en");
+  const [captionLang, setCaptionLang] = useState<CaptionLang>(() => {
+    try {
+      const s = localStorage.getItem("holi_caption_lang");
+      if (s === "hinglish" || s === "en" || s === "hi") return s;
+    } catch {}
+    return "hinglish";
+  });
+  const [overlayMode, setOverlayMode] = useState<OverlayMode>(() => {
+    try {
+      const m = localStorage.getItem("holi_overlay_avatar_mode");
+      if (m === "orbit" || m === "companion") return m;
+    } catch {}
+    return "companion";
+  });
   const [glass, setGlass] = useState<GlassVariant>(() => {
     try {
       const saved = localStorage.getItem("holi_glass_variant");
@@ -98,6 +114,7 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
 
   const isDarkGlass = glass !== "crystal";
+  const activeAccentHex = GLASS_VARIATIONS.find((v) => v.id === glass)?.accentHex ?? "#0D9488";
   const defaultBackend: ExecutionBackend = (status?.default_backend as ExecutionBackend) || "local_windows";
 
   const showToast = (msg: string) => {
@@ -111,7 +128,9 @@ export default function App() {
     try {
       localStorage.setItem("holi_glass_variant", glass);
     } catch {}
-  }, [glass, isDarkGlass]);
+    // Immediately push main interface theme accent to floating overlay (LOG-0059)
+    (window as any).holiDesktop?.sendOverlayState?.({ themeAccentHex: activeAccentHex });
+  }, [glass, isDarkGlass, activeAccentHex]);
 
   useEffect(() => {
     const meta = getHologramMeta(hologramState);
@@ -133,10 +152,16 @@ export default function App() {
     micActive: boolean;
     captionsEnabled: boolean;
     captionText: string;
+    captionImageUrl?: string;
     errorText?: string;
   }) => {
-    (window as any).holiDesktop?.sendOverlayState?.(payload);
-  }, []);
+    (window as any).holiDesktop?.sendOverlayState?.({
+      ...payload,
+      themeAccentHex: activeAccentHex,
+      overlayMode,
+      captionLang,
+    });
+  }, [activeAccentHex, overlayMode, captionLang]);
 
   const syncOverlayLip = useCallback((payload: {
     active?: boolean;
@@ -254,6 +279,18 @@ export default function App() {
       else if (action === "hide-overlay") {
         setOverlayEnabled(false);
         api.updateSettings({ hologram_overlay_enabled: false }).catch(() => {});
+      } else if (action === "mode:orbit" || action === "mode:companion") {
+        const nextMode: OverlayMode = action === "mode:orbit" ? "orbit" : "companion";
+        setOverlayMode(nextMode);
+        try { localStorage.setItem("holi_overlay_avatar_mode", nextMode); } catch {}
+        api.updateSettings({ overlay_mode: nextMode }).catch(() => {});
+      } else if (action.startsWith("caption-lang:")) {
+        const code = action.split(":")[1];
+        if (code === "hinglish" || code === "en" || code === "hi") {
+          setCaptionLang(code);
+          try { localStorage.setItem("holi_caption_lang", code); } catch {}
+          api.updateSettings({ caption_language: code }).catch(() => {});
+        }
       }
     });
 
@@ -262,6 +299,20 @@ export default function App() {
       wsRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCaptionLangChange = useCallback((next: CaptionLang) => {
+    setCaptionLang(next);
+    try { localStorage.setItem("holi_caption_lang", next); } catch {}
+    api.updateSettings({ caption_language: next }).catch(() => {});
+    (window as any).holiDesktop?.sendOverlayState?.({ captionLang: next });
+  }, []);
+
+  const handleOverlayModeChange = useCallback((next: OverlayMode) => {
+    setOverlayMode(next);
+    try { localStorage.setItem("holi_overlay_avatar_mode", next); } catch {}
+    api.updateSettings({ overlay_mode: next }).catch(() => {});
+    (window as any).holiDesktop?.sendOverlayState?.({ overlayMode: next });
   }, []);
 
   const t = copy[lang];
@@ -372,7 +423,7 @@ export default function App() {
           >
             <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
             <span className="text-sm opacity-65">होली</span>
-            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.11.0"}</span>
+            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.12.0"}</span>
           </button>
 
           <nav
@@ -519,9 +570,14 @@ export default function App() {
 
       {/* Main Content — Single Unified Liquid Glass Design */}
       <main className="relative z-10 mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
-        {tab === "voice" && (
+        {/* Keep PrismHomeView permanently mounted so live voice & overlay stay active across Settings/tabs (Item #14) */}
+        <div className={tab === "voice" ? "" : "hidden"}>
           <PrismHomeView
             lang={lang}
+            captionLang={captionLang}
+            onCaptionLangChange={handleCaptionLangChange}
+            overlayMode={overlayMode}
+            onOverlayModeChange={handleOverlayModeChange}
             hologramState={hologramState}
             hologramCaption={hologramCaption}
             onChangeState={setHolo}
@@ -555,7 +611,7 @@ export default function App() {
             onSyncOverlay={syncOverlay}
             onSendLipSync={syncOverlayLip}
           />
-        )}
+        </div>
 
         {tab === "studio" && (
           <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
@@ -679,7 +735,15 @@ export default function App() {
 
         {tab === "previews" && (
           <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
-            <DesignPreviewsView lang={lang} />
+            <DesignPreviewsView
+              lang={lang}
+              activeGlass={glass}
+              onApplyGlass={(variant, label) => {
+                setGlass(variant);
+                api.updateSettings({ ui_theme: variant }).catch(() => {});
+                showToast(lang === "hi" ? `थीम लागू हो गई: ${label}` : `Applied theme: ${label}`);
+              }}
+            />
           </div>
         )}
       </main>
@@ -688,7 +752,7 @@ export default function App() {
       <footer className="relative z-10 mx-auto max-w-[1440px] px-4 pb-5 pt-1 sm:px-6">
         <div className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3 text-xs opacity-90">
           <span>
-            Holi v{status?.version ?? "4.11.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
+            Holi v{status?.version ?? "4.12.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
           </span>
           <div className="flex flex-wrap items-center gap-5">
             {secondaryTabs.map((item) => (

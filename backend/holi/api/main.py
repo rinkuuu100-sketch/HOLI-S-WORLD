@@ -711,6 +711,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             "result": res,
         }
 
+    @app.post("/api/images/generate")
+    async def api_generate_caption_image(body: dict[str, Any]) -> dict[str, Any]:
+        prompt = str(body.get("prompt") or "").strip()
+        aspect_ratio = str(body.get("aspect_ratio") or "1:1").strip() or "1:1"
+        if not prompt:
+            raise HTTPException(status_code=400, detail="prompt is required")
+        api_key = (ctx.config_store.config.providers.cloud_api_key or "").strip()
+        if not api_key:
+            return {"ok": False, "error": "Add your Google AI Studio API Key in Settings to generate images."}
+        from holi.control.pc_actions import _generate_gemini_image
+        return await _generate_gemini_image(api_key=api_key, prompt=prompt, aspect_ratio=aspect_ratio)
+
     @app.websocket("/api/live/ws")
     async def live_voice_ws(websocket: WebSocket) -> None:
         await websocket.accept()

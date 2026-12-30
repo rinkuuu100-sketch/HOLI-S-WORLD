@@ -334,22 +334,30 @@ def _score_element_match(el: Any, query: str) -> float:
                 role_boost += 0.28
             break
 
+    q_clean = re.sub(r"[^\w\s\u0900-\u097f]", " ", q).strip()
+    label_clean = re.sub(r"[^\w\s\u0900-\u097f]", " ", label).strip()
     q_tokens = [
         t
-        for t in re.split(r"[\s_\-]+", q)
-        if len(t) >= 2 and t not in {"the", "bar", "box", "button", "btn", "click", "on", "open", "chat", "contact", "conversation", "row", "item", "चैट"}
+        for t in re.split(r"[\s_\-]+", q_clean)
+        if len(t) >= 2 and t not in {"the", "bar", "box", "button", "btn", "click", "on", "open", "chat", "contact", "conversation", "row", "item", "चैट", "खोलो", "पर", "क्लिक"}
     ]
     if q_tokens:
-        hits = sum(1 for t in q_tokens if t in haystack)
-        token_score = (hits / len(q_tokens)) * 0.72
+        hay_tokens = set(re.split(r"[\s_\-]+", f"{label_clean} {role} {anchor}"))
+        hits = sum(
+            1 for t in q_tokens
+            if (t in haystack) or any(difflib.SequenceMatcher(None, t, ht).ratio() >= 0.80 for ht in hay_tokens if len(ht) >= 3)
+        )
+        token_score = (hits / len(q_tokens)) * 0.82
+        if hits == len(q_tokens):
+            token_score = max(token_score, 0.86)
     else:
         token_score = 0.0
 
     fuzzy = max(
-        difflib.SequenceMatcher(None, q, label).ratio() if label else 0.0,
+        difflib.SequenceMatcher(None, q_clean, label_clean).ratio() if label_clean else 0.0,
         difflib.SequenceMatcher(None, q, role).ratio() if role else 0.0,
     )
-    return min(0.99, max(anchor_score, token_score, fuzzy * 0.82) + role_boost)
+    return min(0.99, max(anchor_score, token_score, fuzzy * 0.85) + role_boost)
 
 
 def capture_jpeg_b64(max_width: int = 1024, quality: int = 62, allow_synthetic: bool = True) -> tuple[str, int, int, bool]:
@@ -709,6 +717,44 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "prediction_id": {"type": "string", "description": "Optional prediction ID (required when dismissing)."},
             },
             "required": ["action_id"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "control_overlay",
+        "description": "Control Holi's floating desktop overlay & live voice UI: move to any desktop position or coordinates, resize by percentage, toggle mic active/inactive, toggle captions on/off, switch orbit vs companion mode, or set caption language (hinglish/en/hi).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["move", "resize", "mic_on", "mic_off", "toggle_mic", "captions_on", "captions_off", "toggle_captions", "set_mode", "set_caption_lang", "auto_pos_on", "auto_pos_off", "show", "hide"],
+                },
+                "position": {
+                    "type": "string",
+                    "description": "Target position for move: top_left, top_right, bottom_left, bottom_right, center, left, right, top, bottom, next_monitor, or 'x,y' pixel coords.",
+                },
+                "x": {"type": "integer", "description": "Optional explicit desktop X coordinate"},
+                "y": {"type": "integer", "description": "Optional explicit desktop Y coordinate"},
+                "scale_pct": {"type": "integer", "description": "Target overlay scale percentage (50 to 220)"},
+                "delta_pct": {"type": "integer", "description": "Relative scale change percentage (e.g. +20 or -20)"},
+                "mode": {"type": "string", "enum": ["orbit", "companion"]},
+                "caption_lang": {"type": "string", "enum": ["hinglish", "en", "hi"]},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "generate_caption_image",
+        "description": "Generate an AI image from a text prompt and display it as an inline preview directly inside Holi's Captions section.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Detailed description of the image to generate"},
+                "aspect_ratio": {"type": "string", "description": "Optional aspect ratio: 1:1, 16:9, 9:16, 4:3, 3:4"},
+            },
+            "required": ["prompt"],
         },
     },
 ]
@@ -1126,7 +1172,7 @@ class LivePCActionExecutor:
                     _set_last_captured_rect(getattr(self.parser, "last_monitor_rect", None))
                     self._last_elements = list(parsed_now.elements)
 
-                def _pick_target() -> Any:
+                def _pick_target(min_score: float = 0.48) -> Any:
                     if eid is not None:
                         found = next((el for el in self._last_elements if el.id == int(eid)), None)
                         if found is not None:
@@ -1136,7 +1182,7 @@ class LivePCActionExecutor:
                             (_score_element_match(el, label_q), el)
                             for el in self._last_elements
                         ]
-                        scored_cands = [(sc, el) for sc, el in scored_cands if sc >= 0.48]
+                        scored_cands = [(sc, el) for sc, el in scored_cands if sc >= min_score]
                         if scored_cands:
                             scored_cands.sort(key=lambda item: (-item[0], 0 if item[1].source == "uia" else 1, -item[1].confidence))
                             return scored_cands[0][1]
@@ -1145,24 +1191,27 @@ class LivePCActionExecutor:
                 if not self._last_elements or wt:
                     await _refresh_elements()
 
-                target = _pick_target()
+                target = _pick_target(0.48)
                 # If stale cache missed (e.g., new menu/chat opened or scrolled), re-parse fresh targeted tree
                 if target is None and self.parser is not None:
                     await _refresh_elements()
-                    target = _pick_target()
+                    target = _pick_target(0.48) or _pick_target(0.38)
 
-                # Deep live UIA lookup fallback (crucial for WhatsApp Web/Desktop virtualized chat lists!)
+                # Deep live UIA lookup fallback (crucial for WhatsApp Web/Desktop virtualized chat lists & Insider builds!)
                 if target is None and label_q and self.parser is not None and hasattr(self.parser, "uia"):
-                    try:
-                        deep_hit = self.parser.uia.find_best_element(
-                            query=label_q,
-                            monitor_rect=dict(LAST_CAPTURED_RECT),
-                            window_title=wt,
-                        )
-                        if deep_hit is not None:
-                            target = deep_hit
-                    except Exception:
-                        pass
+                    for attempt in range(2):
+                        try:
+                            deep_hit = self.parser.uia.find_best_element(
+                                query=label_q,
+                                monitor_rect=dict(LAST_CAPTURED_RECT),
+                                window_title=wt,
+                            )
+                            if deep_hit is not None:
+                                target = deep_hit
+                                break
+                        except Exception:
+                            if attempt == 0:
+                                time.sleep(0.18)
 
                 if target is None:
                     uia_obj = getattr(self.parser, "uia", None) if self.parser is not None else None
@@ -1345,6 +1394,55 @@ class LivePCActionExecutor:
                 res["tool"] = name
                 return res
 
+            if name == "control_overlay":
+                action = str(args.get("action", "")).strip().lower()
+                if not action:
+                    return {"ok": False, "tool": name, "error": "Missing overlay action"}
+                payload: dict[str, Any] = {"action": action}
+                for key in ("position", "mode", "caption_lang"):
+                    if args.get(key) is not None and str(args.get(key)).strip():
+                        payload[key] = str(args.get(key)).strip().lower()
+                for key in ("x", "y", "scale_pct", "delta_pct"):
+                    if args.get(key) is not None:
+                        try:
+                            payload[key] = int(args.get(key))
+                        except Exception:
+                            pass
+                if "scale_pct" in payload:
+                    payload["scale_pct"] = max(50, min(220, payload["scale_pct"]))
+                if action == "set_caption_lang" and payload.get("caption_lang") in {"hinglish", "en", "hi"} and self.config_store is not None:
+                    try:
+                        self.config_store.apply_patch({"caption_language": payload["caption_lang"]})
+                    except Exception:
+                        pass
+                if action == "set_mode" and payload.get("mode") in {"orbit", "companion"} and self.config_store is not None:
+                    try:
+                        self.config_store.apply_patch({"overlay_mode": payload["mode"]})
+                    except Exception:
+                        pass
+                return {
+                    "ok": True,
+                    "tool": name,
+                    "overlay_control": payload,
+                    "message": f"Overlay command applied: {action}",
+                }
+
+            if name == "generate_caption_image":
+                prompt = str(args.get("prompt", "")).strip()
+                aspect = str(args.get("aspect_ratio", "1:1")).strip() or "1:1"
+                if not prompt:
+                    return {"ok": False, "tool": name, "error": "Missing image prompt"}
+                if is_sandbox or not self.config_store or not (self.config_store.config.providers.cloud_api_key or "").strip():
+                    return {
+                        "ok": False,
+                        "tool": name,
+                        "error": "Add a valid Google AI Studio API Key in Settings to generate images inside Captions.",
+                    }
+                api_key = self.config_store.config.providers.cloud_api_key.strip()
+                img_res = await _generate_gemini_image(api_key=api_key, prompt=prompt, aspect_ratio=aspect)
+                img_res["tool"] = name
+                return img_res
+
             return {"ok": False, "tool": name, "error": f"Unknown PC tool: {name}"}
         except Exception as exc:
             return {"ok": False, "tool": name, "error": str(exc)}
@@ -1356,6 +1454,74 @@ class LivePCActionExecutor:
         return {"ok": ok, "tool": tool_name, "hotkey": combo, "message": msg if ok else f"Failed hotkey {combo}"}
 
 
+async def _generate_gemini_image(api_key: str, prompt: str, aspect_ratio: str = "1:1") -> dict[str, Any]:
+    """Generate an image via Gemini Interactions API (gemini-nano-banana-2.1, fallback gemini-3.1-flash-image)."""
+    import httpx
+
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+        "Api-Revision": "2026-05-20",
+    }
+    models = ("gemini-nano-banana-2.1", "gemini-3.1-flash-image")
+    last_err = "Image generation failed"
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        for mdl in models:
+            try:
+                body: dict[str, Any] = {
+                    "model": mdl,
+                    "input": [{"type": "text", "text": prompt}],
+                }
+                if aspect_ratio and aspect_ratio in {"1:1", "16:9", "9:16", "4:3", "3:4"}:
+                    body["generation_config"] = {"image_config": {"aspect_ratio": aspect_ratio}}
+                resp = await client.post(
+                    "https://generativelanguage.googleapis.com/v1beta/interactions",
+                    headers=headers,
+                    json=body,
+                )
+                if resp.status_code >= 400:
+                    last_err = f"HTTP {resp.status_code} ({mdl}): {resp.text[:220]}"
+                    continue
+                data = resp.json()
+                # Extract output_image from either top-level convenience field or steps/outputs
+                img_b64 = ""
+                mime = "image/png"
+                out_img = data.get("output_image")
+                if isinstance(out_img, dict) and out_img.get("data"):
+                    img_b64 = str(out_img["data"])
+                    mime = str(out_img.get("mime_type") or out_img.get("mimeType") or "image/png")
+                if not img_b64:
+                    for col_key in ("outputs", "steps"):
+                        items = data.get(col_key)
+                        if isinstance(items, list):
+                            for it in reversed(items):
+                                if isinstance(it, dict):
+                                    if it.get("type") == "image" and it.get("data"):
+                                        img_b64 = str(it["data"])
+                                        mime = str(it.get("mime_type") or "image/png")
+                                        break
+                                    sub = it.get("output_image")
+                                    if isinstance(sub, dict) and sub.get("data"):
+                                        img_b64 = str(sub["data"])
+                                        mime = str(sub.get("mime_type") or "image/png")
+                                        break
+                        if img_b64:
+                            break
+                if img_b64:
+                    return {
+                        "ok": True,
+                        "model": mdl,
+                        "prompt": prompt,
+                        "mime_type": mime,
+                        "image_data_url": f"data:{mime};base64,{img_b64}",
+                        "message": f"Image generated for '{prompt[:60]}'.",
+                    }
+                last_err = f"Model {mdl} returned no image payload."
+            except Exception as exc:
+                last_err = f"{mdl}: {exc}"
+    return {"ok": False, "error": last_err}
+
+
 def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], str]:
     """
     Fast local Hindi / Hinglish / English intent parser for instant voice commands
@@ -1364,6 +1530,77 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     """
     raw = text.strip()
     low = raw.lower()
+
+    # Image generation in Captions (Item #16)
+    m_img = re.match(
+        r"^(?:generate(?:\s+an?)?\s+image(?:\s+of)?|create(?:\s+an?)?\s+image(?:\s+of)?|draw(?:\s+me)?|इमेज\s+बनाओ|फोटो\s+बनाओ|तस्वीर\s+बनाओ)\s+(.+)$",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m_img:
+        pr = m_img.group(1).strip()
+        return ("generate_caption_image", {"prompt": pr}, f"मैं कैप्शन सेक्शन में '{pr}' की इमेज बना रही हूँ।")
+
+    # Overlay mode toggle (Orbit <-> Companion) (Item #17)
+    if any(k in low for k in ("switch to orbit", "show orbit", "orbit mode", "ऑर्बिट मोड", "ऑर्बिट दिखाओ")):
+        return ("control_overlay", {"action": "set_mode", "mode": "orbit"}, "मैंने ओवरले को ऑर्बिट मोड पर स्विच कर दिया है।")
+    if any(k in low for k in ("switch to companion", "show companion", "companion mode", "avatar mode", "कंपेनियन मोड", "अवतार दिखाओ")):
+        return ("control_overlay", {"action": "set_mode", "mode": "companion"}, "मैंने ओवरले को एआई कंपेनियन मोड पर स्विच कर दिया है।")
+
+    # Caption language / script switching (Item #18)
+    if "hinglish" in low and any(k in low for k in ("caption", "subtitle", "कैप्शन", "सबटाइटल")):
+        return ("control_overlay", {"action": "set_caption_lang", "caption_lang": "hinglish"}, "कैप्शन भाषा अब हिंग्लिश पर सेट कर दी है।")
+    if any(k in low for k in ("hindi caption", "caption hindi", "captions in hindi", "हिंदी कैप्शन")):
+        return ("control_overlay", {"action": "set_caption_lang", "caption_lang": "hi"}, "कैप्शन भाषा अब हिंदी (देवनागरी) पर सेट कर दी है।")
+    if any(k in low for k in ("english caption", "caption english", "captions in english", "इंग्लिश कैप्शन")):
+        return ("control_overlay", {"action": "set_caption_lang", "caption_lang": "en"}, "Captions language is now set to English.")
+
+    # Toggle Microphone active/inactive (Item #12)
+    if any(k in low for k in ("mute mic", "turn off mic", "mic off", "microphone off", "stop mic", "माइक बंद", "माइक्रोफ़ोन बंद")):
+        return ("control_overlay", {"action": "mic_off"}, "माइक बंद कर दिया गया है।")
+    if any(k in low for k in ("unmute mic", "turn on mic", "mic on", "microphone on", "start mic", "माइक चालू", "माइक्रोफ़ोन चालू")):
+        return ("control_overlay", {"action": "mic_on"}, "माइक चालू हो गया है, अब मैं सुन रही हूँ।")
+
+    # Toggle Captions enable/disable (Item #12)
+    if any(k in low for k in ("hide caption", "hide captions", "turn off caption", "disable caption", "captions off", "कैप्शन बंद", "कैप्शन छुपाओ", "सबटाइटल बंद")):
+        return ("control_overlay", {"action": "captions_off"}, "मैंने लाइव कैप्शन बंद कर दिए हैं।")
+    if any(k in low for k in ("show caption", "show captions", "turn on caption", "enable caption", "captions on", "कैप्शन चालू", "कैप्शन दिखाओ", "सबटाइटल चालू")):
+        return ("control_overlay", {"action": "captions_on"}, "मैंने लाइव कैप्शन चालू कर दिए हैं।")
+
+    # Resize overlay dynamically by percentage (Item #11)
+    if any(k in low for k in ("overlay", "companion", "orbit", "avatar", "ओवरले", "अवतार", "ऑर्बिट")):
+        m_rel = re.search(r"(increase|grow|bigger|larger|बढ़ा|बड़ा|decrease|shrink|smaller|reduce|घटा|छोटा).*?(\d{1,3})\s*%?", low)
+        if m_rel:
+            amt = int(m_rel.group(2))
+            is_down = m_rel.group(1) in ("decrease", "shrink", "smaller", "reduce", "घटा", "छोटा")
+            delta = -amt if is_down else amt
+            return ("control_overlay", {"action": "resize", "delta_pct": delta}, f"ओवरले का साइज {abs(delta)} प्रतिशत {'छोटा' if is_down else 'बड़ा'} कर रही हूँ।")
+        m_pct = re.search(r"(?:resize|size|scale|साइज|आकार).*?(\d{2,3})\s*%?", low) or re.search(r"(\d{2,3})\s*%", low)
+        if m_pct and any(w in low for w in ("resize", "size", "scale", "साइज", "आकार", "%")):
+            pct = max(50, min(220, int(m_pct.group(1))))
+            return ("control_overlay", {"action": "resize", "scale_pct": pct}, f"मैंने ओवरले का साइज {pct} प्रतिशत कर दिया है।")
+
+        # Move overlay to custom desktop position (Item #10)
+        m_xy = re.search(r"(?:move|put|position|place|ले जाओ|रखो).*?(\d{1,4})\s*[,xX\s]\s*(\d{1,4})", low)
+        if m_xy:
+            px_x, px_y = int(m_xy.group(1)), int(m_xy.group(2))
+            return ("control_overlay", {"action": "move", "x": px_x, "y": px_y}, f"मैंने ओवरले को ({px_x}, {px_y}) पर सेट कर दिया है।")
+        pos_map = [
+            (("top left", "top-left", "ऊपर बाएँ", "ऊपर बाएं"), "top_left"),
+            (("top right", "top-right", "ऊपर दाएँ", "ऊपर दाएं"), "top_right"),
+            (("bottom left", "bottom-left", "नीचे बाएँ", "नीचे बाएं"), "bottom_left"),
+            (("bottom right", "bottom-right", "नीचे दाएँ", "नीचे दाएं"), "bottom_right"),
+            (("next monitor", "second monitor", "दूसरी स्क्रीन", "दूसरे मॉनिटर"), "next_monitor"),
+            (("center", "middle", "बीच में"), "center"),
+            (("left", "बाएँ", "बाएं"), "left"),
+            (("right", "दाएँ", "दाएं"), "right"),
+            (("top", "ऊपर"), "top"),
+            (("bottom", "नीचे"), "bottom"),
+        ]
+        if any(w in low for w in ("move", "position", "put", "place", "shift", "ले जाओ", "रखो", "भेजो", "हटाओ")):
+            for phrases, pos_key in pos_map:
+                if any(ph in low for ph in phrases):
+                    return ("control_overlay", {"action": "move", "position": pos_key}, f"मैंने ओवरले को {pos_key.replace('_', ' ')} पर सेट कर दिया है।")
 
     # Proactive issue prediction / health check (LOG-0046)
     if any(k in low for k in ("predict issue", "predict issues", "preventive check", "check health", "system health", "समस्या चेक", "हेल्थ चेक", "प्रिवेंटिव चेक")):
@@ -1639,8 +1876,57 @@ def _launch_app_win32(raw_name: str, target: str) -> tuple[bool, str, str]:
         except Exception as exc:
             errors.append(f"aumid: {exc}")
 
-    # Strategy 3: Executable on PATH or os.startfile
+    # Strategy 3: Executable on PATH, Windows x64 known install dirs, or Registry App Paths (Chrome fix: LOG-0057!)
     exe_hit = shutil.which(target) or shutil.which(target + ".exe") or shutil.which(target + ".cmd")
+    if not exe_hit:
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        lad = os.environ.get("LOCALAPPDATA", "")
+        known_paths: dict[str, list[str]] = {
+            "chrome": [
+                os.path.join(pf, r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(pf86, r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(lad, r"Google\Chrome\Application\chrome.exe") if lad else "",
+            ],
+            "msedge": [
+                os.path.join(pf86, r"Microsoft\Edge\Application\msedge.exe"),
+                os.path.join(pf, r"Microsoft\Edge\Application\msedge.exe"),
+            ],
+            "brave": [
+                os.path.join(pf, r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+                os.path.join(pf86, r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+                os.path.join(lad, r"BraveSoftware\Brave-Browser\Application\brave.exe") if lad else "",
+            ],
+            "firefox": [
+                os.path.join(pf, r"Mozilla Firefox\firefox.exe"),
+                os.path.join(pf86, r"Mozilla Firefox\firefox.exe"),
+            ],
+            "code": [
+                os.path.join(lad, r"Programs\Microsoft VS Code\Code.exe") if lad else "",
+                os.path.join(pf, r"Microsoft VS Code\Code.exe"),
+            ],
+        }
+        t_stem = target.lower().replace(".exe", "")
+        for cand in known_paths.get(t_stem, []):
+            if cand and os.path.exists(cand):
+                exe_hit = cand
+                break
+        if not exe_hit:
+            try:
+                import winreg  # type: ignore[import-not-found]
+                reg_exe = target if target.lower().endswith(".exe") else f"{target}.exe"
+                for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                    try:
+                        with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{reg_exe}") as k:
+                            val, _ = winreg.QueryValueEx(k, "")
+                            val = str(val).strip().strip('"')
+                            if val and os.path.exists(val):
+                                exe_hit = val
+                                break
+                    except OSError:
+                        continue
+            except Exception:
+                pass
     if exe_hit:
         try:
             subprocess.Popen([exe_hit], creationflags=0x08000000)
@@ -1655,6 +1941,22 @@ def _launch_app_win32(raw_name: str, target: str) -> tuple[bool, str, str]:
         return (True, f"startfile:{target}", "")
     except Exception as exc:
         errors.append(f"startfile: {exc}")
+
+    # Strategy 3b: cmd.exe start fallback (handles registered App Paths like chrome/msedge on Windows 11)
+    try:
+        cp_start = subprocess.run(
+            ["cmd.exe", "/c", "start", "", target],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=0x08000000,
+        )
+        if cp_start.returncode == 0:
+            _try_focus_after()
+            return (True, f"cmd_start:{target}", "")
+        errors.append(f"cmd_start: rc={cp_start.returncode}")
+    except Exception as exc:
+        errors.append(f"cmd_start: {exc}")
 
     # Strategy 4: PowerShell Start-Process + Get-StartApps fallback for arbitrary named apps
     safe_q = raw_name.replace("'", "''")

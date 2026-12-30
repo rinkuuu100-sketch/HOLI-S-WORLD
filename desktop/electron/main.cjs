@@ -337,6 +337,84 @@ app.whenReady().then(async () => {
     overlayWindow.setPosition(nx, ny);
   });
 
+  ipcMain.handle("holi:sys-stats", () => {
+    const os = require("node:os");
+    const total = os.totalmem() || 1;
+    const free = os.freemem() || 0;
+    const ramPct = Math.round(((total - free) / total) * 100);
+    const load = os.loadavg ? os.loadavg()[0] : 0;
+    const cpus = Math.max(1, os.cpus()?.length || 1);
+    const cpuPct = Math.max(1, Math.min(99, Math.round((load / cpus) * 100) || Math.round(ramPct * 0.12)));
+    return { cpu: cpuPct, ram: ramPct };
+  });
+
+  // Voice & UI-driven overlay control (move to custom position/coords, resize %, mode, auto-pos, show/hide)
+  ipcMain.on("holi:overlay-control", (_ev, cmd) => {
+    if (!cmd || typeof cmd !== "object") return;
+    const action = String(cmd.action || "").toLowerCase();
+    if (action === "show") {
+      createOverlayWindow();
+      return;
+    }
+    if (action === "hide") {
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.close();
+        overlayWindow = null;
+      }
+      return;
+    }
+    if (!overlayWindow || overlayWindow.isDestroyed()) {
+      if (action === "move" || action === "resize" || action === "set_mode") {
+        createOverlayWindow();
+      } else {
+        return;
+      }
+    }
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+
+    if (action === "move") {
+      const bounds = overlayWindow.getBounds();
+      const displays = screen.getAllDisplays();
+      const curDisp = screen.getDisplayMatching(bounds) || screen.getPrimaryDisplay();
+      const wa = curDisp.workArea;
+      const pos = String(cmd.position || "").toLowerCase();
+
+      if (pos === "next_monitor" && displays.length > 1) {
+        stopAutoPosAnim();
+        const idx = Math.max(0, displays.findIndex((d) => d.id === curDisp.id));
+        const next = displays[(idx + 1) % displays.length];
+        const nx = Math.max(next.workArea.x, next.workArea.x + next.workArea.width - bounds.width - 18);
+        const ny = Math.max(next.workArea.y, next.workArea.y + next.workArea.height - bounds.height - 60);
+        animateOverlayTo(nx, ny, 380);
+      } else if (typeof cmd.x === "number" && typeof cmd.y === "number" && Number.isFinite(cmd.x) && Number.isFinite(cmd.y)) {
+        const tx = Math.max(wa.x + 4, Math.min(wa.x + wa.width - bounds.width - 4, Math.round(cmd.x)));
+        const ty = Math.max(wa.y + 4, Math.min(wa.y + wa.height - bounds.height - 4, Math.round(cmd.y)));
+        animateOverlayTo(tx, ty, 380);
+      } else if (pos) {
+        let tx = wa.x + wa.width - bounds.width - 18;
+        let ty = wa.y + wa.height - bounds.height - 60;
+        const mCoord = pos.match(/^(-?\d+)\s*[,x]\s*(-?\d+)$/);
+        if (mCoord) {
+          tx = Number(mCoord[1]);
+          ty = Number(mCoord[2]);
+        } else if (pos === "top_left") { tx = wa.x + 18; ty = wa.y + 18; }
+        else if (pos === "top_right") { tx = wa.x + wa.width - bounds.width - 18; ty = wa.y + 18; }
+        else if (pos === "bottom_left") { tx = wa.x + 18; ty = wa.y + wa.height - bounds.height - 60; }
+        else if (pos === "bottom_right") { tx = wa.x + wa.width - bounds.width - 18; ty = wa.y + wa.height - bounds.height - 60; }
+        else if (pos === "center") { tx = wa.x + Math.round((wa.width - bounds.width) / 2); ty = wa.y + Math.round((wa.height - bounds.height) / 2); }
+        else if (pos === "left") { tx = wa.x + 18; ty = wa.y + Math.round((wa.height - bounds.height) / 2); }
+        else if (pos === "right") { tx = wa.x + wa.width - bounds.width - 18; ty = wa.y + Math.round((wa.height - bounds.height) / 2); }
+        else if (pos === "top") { tx = wa.x + Math.round((wa.width - bounds.width) / 2); ty = wa.y + 18; }
+        else if (pos === "bottom") { tx = wa.x + Math.round((wa.width - bounds.width) / 2); ty = wa.y + wa.height - bounds.height - 60; }
+        tx = Math.max(wa.x + 4, Math.min(wa.x + wa.width - bounds.width - 4, tx));
+        ty = Math.max(wa.y + 4, Math.min(wa.y + wa.height - bounds.height - 4, ty));
+        animateOverlayTo(tx, ty, 380);
+      }
+    }
+    // Always forward command so overlay renderer pauses auto-pos on move, updates scale %, mode, or caption lang
+    overlayWindow.webContents.send("holi:overlay-control", cmd);
+  });
+
   ipcMain.on("holi:resize-overlay", (_ev, sizeArg) => {
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     const bounds = overlayWindow.getBounds();
@@ -351,7 +429,7 @@ app.whenReady().then(async () => {
       return;
     }
 
-    const scalePct = Math.max(60, Math.min(180, Number(cfg.scalePct) || (
+    const scalePct = Math.max(50, Math.min(220, Number(cfg.scalePct) || (
       sizeMode === "sm" ? 70 : sizeMode === "lg" ? 135 : 100
     )));
     const orbitPx = Math.round(196 * (scalePct / 100));
@@ -359,11 +437,11 @@ app.whenReady().then(async () => {
     const studioOpen = Boolean(cfg.studioOpen);
     const captionOpen = Boolean(cfg.captionOpen);
 
-    // Tight footprint hugging the borderless holographic orbit (no wasted empty margin!)
+    // Tight footprint hugging the borderless holographic orbit / companion (no wasted empty margin!)
     const padX = 24;
     const padY = 24;
-    const extraW = studioOpen ? Math.max(0, 286 - (orbitPx + padX)) : (dockOpen ? Math.max(0, 260 - (orbitPx + padX)) : 0);
-    const extraH = (studioOpen ? 290 : dockOpen ? 78 : 0) + (captionOpen ? 58 : 0);
+    const extraW = studioOpen ? Math.max(0, 290 - (orbitPx + padX)) : (dockOpen ? Math.max(0, 266 - (orbitPx + padX)) : 0);
+    const extraH = (studioOpen ? 310 : dockOpen ? 82 : 0) + (captionOpen ? 72 : 0);
     const w = Math.min(wa.width - 16, orbitPx + padX + extraW);
     const h = Math.min(wa.height - 68, orbitPx + padY + extraH);
 

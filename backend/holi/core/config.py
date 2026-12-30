@@ -49,8 +49,10 @@ class HoliConfig(BaseModel):
 
     # UI language ONLY (never restricts AI voice or conversation language)
     app_language: Literal["hi", "en"] = "en"
+    caption_language: Literal["hinglish", "en", "hi"] = "hinglish"
     live_captions_enabled: bool = True
     hologram_overlay_enabled: bool = True
+    overlay_mode: Literal["orbit", "companion"] = "companion"
     grounding_som_enabled: bool = True
 
     # Local Voice Security (100% offline on Windows x64)
@@ -59,9 +61,10 @@ class HoliConfig(BaseModel):
     speaker_model_path: str = ""
     silero_vad_onnx_path: str = ""
     wake_word_enabled: bool = False
+    silence_idle_wake_only: bool = True
     wake_word_model: str = "hey_jarvis"
     custom_wake_word_path: str = ""
-    custom_wake_word_phrase: str = "Hey Holi"
+    custom_wake_word_phrase: str = "Holly"
 
     # Personalization, Updates, Installs & Quota (v4.8.0)
     ui_theme: str = "aurora"
