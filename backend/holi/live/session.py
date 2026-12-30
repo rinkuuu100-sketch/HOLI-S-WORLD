@@ -59,16 +59,20 @@ HOLI_LIVE_SYSTEM_INSTRUCTION = (
     "(e.g., ALWAYS say 'मैं कर रही हूँ', 'मैं सुन रही हूँ', 'मैं देख रही हूँ', 'मैं समझ गई', 'मैं बोल रही हूँ', 'मैं तैयार हूँ', 'चली गई हूँ'; "
     "NEVER use masculine forms like 'कर रहा हूँ', 'सुन रहा हूँ', 'देख रहा हूँ', 'समझ गया', 'बोल रहा हूँ', or 'चला गया हूँ'). "
     "Always reply in the exact language the user speaks (Hindi, Hinglish, English, or any other language automatically). "
-    "Keep spoken answers concise and natural so audio begins immediately. "
-    "CRITICAL CLICKING ACCURACY RULE: Whenever the user asks to click a button, search bar, chat, contact, tab, icon, menu, or UI element on screen "
-    "(including WhatsApp Desktop/Web chats!), FIRST call `inspect_screen_elements(query=..., window_title=...)` (e.g., `window_title='WhatsApp'`) "
-    "or call `click_element(label=..., window_title=...)` instead of guessing raw coordinates! "
-    "Use `click_screen(norm_x, norm_y)` only when an element has no UIA/SoM label. "
+    "PRONUNCIATION RULE: Whenever saying 'Antigravity', pronounce it clearly as two crisp syllables/parts: 'Anti-gravity' "
+    "(in Hindi/Devanagari write/say 'एंटी-ग्रैविटी' or 'एन्टी ग्रैविटी'), never slurred or mispronounced. "
+    "CRITICAL CLICKING & NON-INTRUSIVE RULE: Whenever the user asks to inspect a screen or background app, call "
+    "`inspect_screen_elements(query=..., window_title=..., focus_window=false)` so background checks NEVER pop apps to the front! "
+    "Only pass `focus_window=true` or call `focus_window` / `open_app` when the user explicitly asks to open, view, or click inside that app. "
+    "For clicking (including WhatsApp Desktop/Web chats), call `click_element(label=..., window_title=...)` instead of guessing raw coordinates. "
+    "Use `position_window(window_title=..., position=...)` when asked to snap/move browser or app windows (left/right/top/bottom/center/maximize/next_monitor). "
+    "Use `system_sleep` when asked to put the PC to sleep, `clear_conversation_context` when asked to forget/reset context, "
+    "`install_software(package=..., manager=...)` for approved external software installs, and `list_background_tasks` for checking task progress. "
     "If any action fails, briefly and calmly tell the user what failed and suggest the next step (failed actions are auto-logged in the Issue & Task Log). "
     "AUTOMATED ISSUE & TASK LOG RULE: Whenever the user dictates a bug, UI error, system upgrade, or new feature request "
     "(e.g., 'log this issue', 'add upgrade', 'note down this feature', 'इसे लॉग में जोड़ दो'), call `log_issue_or_request(title=..., details=..., kind=...)` immediately! "
     "Use `list_issue_log` when asked to review logged issues or upgrades. "
-    "You also have instant tools for: open_app, open_url, search_web, new_tab, close_tab, reopen_tab, switch_tab, "
+    "You also have instant tools for: open_app (including Camera, Photos, Store, Chrome, Edge, OpenCode), open_url, search_web, new_tab, close_tab, reopen_tab, switch_tab, "
     "copy_current_url, copy_selection, paste_text, type_text (Hindi & English Unicode), press_hotkey, scroll_screen, "
     "window_control, list_windows, focus_window, file_search, get_clipboard, and run_powershell. "
     "Execute tools immediately and give a brief 1-sentence voice confirmation."
@@ -80,6 +84,7 @@ def build_live_interaction_payload(
     language: str = "auto",
     thinking_level: str = "minimal",
     model: str = DEFAULT_LIVE_MODEL,
+    memory_context: str = "",
 ) -> dict[str, Any]:
     """
     Build validated v1beta Live Interactions payload.
@@ -99,10 +104,14 @@ def build_live_interaction_payload(
     if clean_lang and clean_lang.lower() != "auto":
         speech_entry["language"] = clean_lang
 
+    sys_inst = HOLI_LIVE_SYSTEM_INSTRUCTION
+    if memory_context and memory_context.strip():
+        sys_inst = f"{sys_inst}\n\nRecent persistent conversation memory across restarts:\n{memory_context.strip()[:1200]}"
+
     return {
         "model": chosen_model,
         "store": False,
-        "system_instruction": HOLI_LIVE_SYSTEM_INSTRUCTION,
+        "system_instruction": sys_inst,
         "tools": [{"type": "google_search"}, *LIVE_PC_TOOL_DECLARATIONS],
         "generation_config": {
             "thinking_level": level,
@@ -238,11 +247,15 @@ class LiveVoiceBridge:
         vad: VoiceActivityDetector | None = None,
         speaker_verifier: OwnerSpeakerVerifier | None = None,
         wake_word: WakeWordEngine | None = None,
+        rate_limiter: Any | None = None,
+        conversation_store: Any | None = None,
     ) -> None:
         self.pc_executor = pc_executor
         self.vad = vad
         self.speaker_verifier = speaker_verifier
         self.wake_word = wake_word
+        self.rate_limiter = rate_limiter
+        self.conversation_store = conversation_store
 
     async def handle_client_ws(
         self,
@@ -280,19 +293,45 @@ class LiveVoiceBridge:
             await client_ws.close(code=1008)
             return
 
+        # Pre-check local RPM/RPD quota tracker so UI can auto-resume gracefully instead of turning off mic
+        if self.rate_limiter is not None:
+            q_st = self.rate_limiter.status()
+            if q_st.get("rate_limited") and float(q_st.get("retry_after_s", 0)) > 0:
+                await safe_send_json(
+                    {
+                        "type": "rate_limit",
+                        "retry_after_s": q_st["retry_after_s"],
+                        "quota": q_st,
+                        "message": f"Gemini quota cooling down ({q_st['rpm_used']}/{q_st['rpm_limit']} RPM, {q_st['rpd_used']}/{q_st['rpd_limit']} RPD). Auto-resuming in {int(q_st['retry_after_s'])}s…",
+                    }
+                )
+                await client_ws.close(code=1013)
+                return
+
         chosen_model = model if model in SUPPORTED_LIVE_MODELS else DEFAULT_LIVE_MODEL
         is_duplex = chosen_model == "gemini-live-duplex-1"
 
         await safe_send_json({"type": "status", "status": "creating_session", "message": "Creating Gemini Live session..."})
 
-        # Step 1: Fast async REST POST /v1beta/interactions (no hidden SDK retries or thread deadlocks)
+        # Step 1: Fast async REST POST /v1beta/interactions (with persistent memory context!)
+        mem_ctx = ""
+        if self.conversation_store is not None:
+            try:
+                mem_ctx = self.conversation_store.build_context_snippet(max_turns=8, max_chars=1200)
+            except Exception:
+                mem_ctx = ""
+
         try:
             payload = build_live_interaction_payload(
                 voice=voice,
                 language=language,
                 thinking_level=thinking_level,
                 model=chosen_model,
+                memory_context=mem_ctx,
             )
+            if self.rate_limiter is not None:
+                q_now = self.rate_limiter.record_request()
+                await safe_send_json({"type": "quota", "quota": q_now})
             try:
                 interaction_id, create_ms = await _create_interaction_rest(
                     api_key=api_key,
@@ -307,6 +346,7 @@ class LiveVoiceBridge:
                         language=language,
                         thinking_level="low",
                         model=chosen_model,
+                        memory_context=mem_ctx,
                     )
                     interaction_id, create_ms = await _create_interaction_rest(
                         api_key=api_key,
@@ -318,6 +358,20 @@ class LiveVoiceBridge:
         except Exception as exc:
             err_name = type(exc).__name__
             msg = str(exc) if "http " in str(exc).lower() or "gemini" in str(exc).lower() else f"Session create timeout/error ({err_name}): {str(exc)[:180]}"
+            low_m = msg.lower()
+            if "429" in low_m or "rate limit" in low_m or "quota" in low_m or "too_many_requests" in low_m:
+                wait_s = self.rate_limiter.record_rate_limit(reason="429_rate_limit") if self.rate_limiter is not None else 20.0
+                q_after = self.rate_limiter.status() if self.rate_limiter is not None else {}
+                await safe_send_json(
+                    {
+                        "type": "rate_limit",
+                        "retry_after_s": wait_s,
+                        "quota": q_after,
+                        "message": f"Gemini RPM/RPD limit hit. Mic stays armed — auto-resuming in {int(wait_s)}s…",
+                    }
+                )
+                await client_ws.close(code=1013)
+                return
             await safe_send_json({"type": "error", "code": "create_failed", "message": msg})
             await client_ws.close(code=1011)
             return
@@ -626,12 +680,16 @@ class LiveVoiceBridge:
                         src = str(getattr(event, "source", None) or (event.get("source") if isinstance(event, dict) else "") or "model")
                         if tid:
                             transcript_sources[tid] = src
+                            gate_state.setdefault("transcript_bufs", {})[tid] = ""
 
                     elif etype == "output.transcript.delta":
                         tid = str(getattr(event, "transcript_id", None) or (event.get("transcript_id") if isinstance(event, dict) else "") or "")
                         txt = str(getattr(event, "text", None) or (event.get("text") if isinstance(event, dict) else "") or "")
                         src = transcript_sources.get(tid, "model")
                         if txt:
+                            if tid:
+                                bufs = gate_state.setdefault("transcript_bufs", {})
+                                bufs[tid] = bufs.get(tid, "") + txt
                             await send_json(
                                 {"type": "transcript", "source": src, "transcript_id": tid, "text": txt, "done": False}
                             )
@@ -639,6 +697,13 @@ class LiveVoiceBridge:
                     elif etype == "output.transcript.stop":
                         tid = str(getattr(event, "transcript_id", None) or (event.get("transcript_id") if isinstance(event, dict) else "") or "")
                         src = transcript_sources.get(tid, "model")
+                        full_txt = gate_state.setdefault("transcript_bufs", {}).pop(tid, "").strip()
+                        if full_txt and self.conversation_store is not None:
+                            try:
+                                role = "user" if src.lower() in ("user", "input", "human") else "assistant"
+                                self.conversation_store.append_turn(role, full_txt)
+                            except Exception:
+                                pass
                         await send_json(
                             {"type": "transcript", "source": src, "transcript_id": tid, "text": "", "done": True}
                         )

@@ -61,6 +61,15 @@ class HoliConfig(BaseModel):
     wake_word_enabled: bool = False
     wake_word_model: str = "hey_jarvis"
     custom_wake_word_path: str = ""
+    custom_wake_word_phrase: str = "Hey Holi"
+
+    # Personalization, Updates, Installs & Quota (v4.8.0)
+    ui_theme: str = "aurora"
+    allow_external_installs: bool = False
+    auto_update_enabled: bool = True
+    gemini_rpm_limit: int = 5
+    gemini_rpd_limit: int = 20
+    global_mute_hotkey: str = "CommandOrControl+Shift+M"
 
     default_backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
     default_router_policy: RouterPolicy = RouterPolicy.HYBRID

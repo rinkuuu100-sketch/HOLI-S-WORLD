@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Eye,
@@ -9,13 +10,15 @@ import {
   MicOff,
   PhoneOff,
   Play,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Square,
   Subtitles,
+  WifiOff,
   XCircle,
 } from "lucide-react";
-import { api, liveWsUrl } from "../lib/api";
+import { api, liveWsUrl, type GeminiQuota } from "../lib/api";
 import { copy, type Lang } from "../lib/i18n";
 import { HoliHologram, HOLOGRAM_STATES, type HologramState } from "../components/HoliHologram";
 import type { ExecutionBackend, ParsedScreen, RunState } from "../types/holi";
@@ -101,7 +104,10 @@ function downsampleToPcm16kB64(input: Float32Array, inputSampleRate: number): st
   }
   const pcm = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
+    // Soft tanh limiter avoids digital clipping on rapid/loud dictation (LOG-0004)
+    const raw = samples[i];
+    const limited = Math.abs(raw) > 0.72 ? Math.tanh(raw * 1.12) : raw;
+    const s = Math.max(-1, Math.min(1, limited));
     pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
   }
   return bytesToB64(new Uint8Array(pcm.buffer));
@@ -186,6 +192,11 @@ export function PrismHomeView({
   const [ttfaMs, setTtfaMs] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [diagnosing, setDiagnosing] = useState(false);
+  const [quota, setQuota] = useState<GeminiQuota | null>(null);
+  const [retryCountdown, setRetryCountdown] = useState<number>(0);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
 
   // UI state
   const [command, setCommand] = useState("");
@@ -210,6 +221,7 @@ export function PrismHomeView({
   const recognitionRef = useRef<any>(null);
   const connectTimerRef = useRef<number | null>(null);
   const connectTickRef = useRef<number | null>(null);
+  const autoResumeTickRef = useRef<number | null>(null);
   const audioLevelRef = useRef<number>(0);
   const freqDataRef = useRef<Float32Array | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -220,6 +232,7 @@ export function PrismHomeView({
   const modeRef = useRef<"idle" | "gemini_live" | "quick_voice">("idle");
   const connectingRef = useRef(false);
   const liveReadyRef = useRef(false);
+  const retryArmedRef = useRef(false);
 
   mutedRef.current = muted;
   modeRef.current = mode;
@@ -231,8 +244,14 @@ export function PrismHomeView({
   // Push live state + captions + RMS level to floating always-on-top holographic overlay
   useEffect(() => {
     const labelMap: Record<HologramState, string> = {
-      idle: "Holi • Ready",
-      listening: muted ? tl.muted : mode === "gemini_live" ? tl.listening : "Listening",
+      idle: isOffline ? "Holi • Offline" : "Holi • Ready",
+      listening: muted
+        ? tl.muted
+        : retryCountdown > 0
+          ? `Cooldown • ${retryCountdown}s`
+          : mode === "gemini_live"
+            ? tl.listening
+            : "Listening",
       thinking: connecting && connectStep ? `${connectStep} (${connectElapsed}s)` : "Thinking",
       vision: "Scanning Screen",
       acting: "Executing",
@@ -244,11 +263,11 @@ export function PrismHomeView({
       state: hologramState,
       level: audioLevelRef.current,
       label: labelMap[hologramState] || "Holi",
-      micActive: mode !== "idle" || connecting,
+      micActive: mode !== "idle" || connecting || retryCountdown > 0,
       captionsEnabled,
       captionText: lastCaption,
     });
-  }, [hologramState, mode, connecting, connectStep, connectElapsed, muted, captionsEnabled, lastCaption, tl, onSyncOverlay]);
+  }, [hologramState, mode, connecting, connectStep, connectElapsed, muted, retryCountdown, isOffline, captionsEnabled, lastCaption, tl, onSyncOverlay]);
 
   const loadLiveCfg = () => {
     api
@@ -262,19 +281,44 @@ export function PrismHomeView({
         if (typeof cfg.wake_word_enabled === "boolean") setWakeWordEnabled(cfg.wake_word_enabled);
       })
       .catch(() => {});
+    api.getQuota().then(setQuota).catch(() => {});
   };
 
   useEffect(() => {
     loadLiveCfg();
+    const quotaTimer = window.setInterval(() => {
+      api.getQuota().then(setQuota).catch(() => {});
+    }, 10000);
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
     const unsubKey = (window as any).holiDesktop?.onToggleVoice?.(() => {
       handleToggleTalk();
+    });
+    const unsubMute = (window as any).holiDesktop?.onToggleMute?.(() => {
+      if (modeRef.current !== "idle" || connectingRef.current || retryArmedRef.current) {
+        setMuted((m) => {
+          const next = !m;
+          mutedRef.current = next;
+          return next;
+        });
+      } else {
+        handleToggleTalk();
+      }
     });
     const unsubOverlay = (window as any).holiDesktop?.onOverlayAction?.((action: string) => {
       if (action === "toggle-voice") handleToggleTalk();
       else if (action === "toggle-captions") onToggleCaptions();
     });
     return () => {
+      window.clearInterval(quotaTimer);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      if (autoResumeTickRef.current !== null) window.clearInterval(autoResumeTickRef.current);
       unsubKey?.();
+      unsubMute?.();
       unsubOverlay?.();
       stopAllVoice();
       stopDemo();
@@ -476,8 +520,18 @@ export function PrismHomeView({
     }
   };
 
-  const stopAllVoice = () => {
+  const clearAutoResume = () => {
+    if (autoResumeTickRef.current !== null) {
+      window.clearInterval(autoResumeTickRef.current);
+      autoResumeTickRef.current = null;
+    }
+    retryArmedRef.current = false;
+    setRetryCountdown(0);
+  };
+
+  const stopAllVoice = (preserveRetry = false) => {
     clearConnectTimers();
+    if (!preserveRetry) clearAutoResume();
     if (meterRafRef.current) cancelAnimationFrame(meterRafRef.current);
     meterRafRef.current = 0;
     flushPlayback();
@@ -532,9 +586,46 @@ export function PrismHomeView({
     setConnecting(false);
     setConnectStep("");
     setConnectElapsed(0);
-    setMode("idle");
-    setSpeakerBadge("");
-    onChangeState("idle");
+    if (!preserveRetry) {
+      setMode("idle");
+      setSpeakerBadge("");
+      onChangeState("idle");
+    }
+  };
+
+  const scheduleAutoResume = (seconds: number, reasonMsg?: string) => {
+    const waitSec = Math.max(5, Math.min(180, Math.ceil(seconds || 20)));
+    clearAutoResume();
+    retryArmedRef.current = true;
+    setRetryCountdown(waitSec);
+    setErrorMsg(
+      reasonMsg ||
+        (lang === "hi"
+          ? `Gemini कोटा लिमिट — माइक सक्रिय है, ${waitSec}s में अपने आप फिर जुड़ रही हूँ…`
+          : `Gemini quota cooling down — mic stays armed, auto-resuming in ${waitSec}s…`)
+    );
+    onChangeState("listening", lang === "hi" ? `प्रतीक्षा (${waitSec}s)` : `Cooldown (${waitSec}s)`);
+    stopAllVoice(true);
+
+    let remaining = waitSec;
+    autoResumeTickRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (!retryArmedRef.current) {
+        clearAutoResume();
+        return;
+      }
+      if (remaining <= 0) {
+        clearAutoResume();
+        setErrorMsg("");
+        if (!navigator.onLine) {
+          startQuickVoice();
+        } else {
+          startGeminiLive();
+        }
+      } else {
+        setRetryCountdown(remaining);
+      }
+    }, 1000);
   };
 
   const startAnalyserMeter = (audioCtx: AudioContext, source: MediaStreamAudioSourceNode) => {
@@ -582,6 +673,16 @@ export function PrismHomeView({
       stopAllVoice();
       return;
     }
+    if (!navigator.onLine) {
+      setErrorMsg(
+        lang === "hi"
+          ? "ऑफ़लाइन मोड: नेटवर्क नहीं है, लोकल Quick Voice चालू कर रही हूँ।"
+          : "Offline fallback: No internet detected, switching to local Quick Voice."
+      );
+      startQuickVoice();
+      return;
+    }
+    clearAutoResume();
     setErrorMsg("");
     setTtfaMs(null);
     setConnectElapsed(0);
@@ -645,6 +746,15 @@ export function PrismHomeView({
             const label = msg.message || (lang === "hi" ? "लाइव ऑडियो स्ट्रीम खुल रही है..." : "Opening live audio stream...");
             setConnectStep(label);
             onChangeState("thinking", label);
+          } else if (msg.type === "quota" && msg.quota) {
+            setQuota(msg.quota as GeminiQuota);
+          } else if (msg.type === "rate_limit") {
+            // Keep mic armed & auto-resume seamlessly when quota window resets (LOG-0019, LOG-0020)
+            sawServerError = true;
+            if (msg.quota) setQuota(msg.quota as GeminiQuota);
+            clearConnectTimers();
+            scheduleAutoResume(Number(msg.retry_after_s) || 20, msg.message);
+            return;
           } else if (msg.type === "ready") {
             gotReady = true;
             clearConnectTimers();
@@ -694,6 +804,10 @@ export function PrismHomeView({
             sawServerError = true;
             clearConnectTimers();
             const errText = msg.message || "Live voice error";
+            if (/429|rate limit|quota|too many requests/i.test(errText)) {
+              scheduleAutoResume(20, errText);
+              return;
+            }
             setErrorMsg(errText);
             onSendLipSync?.({ errorText: errText });
             stopAllVoice();
@@ -717,6 +831,7 @@ export function PrismHomeView({
 
       ws.onclose = (ev) => {
         clearConnectTimers();
+        if (retryArmedRef.current) return;
         if (!gotReady && !sawServerError && connectingRef.current) {
           const errText = `Live connection closed before ready (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ""}).`;
           setErrorMsg(errText);
@@ -737,7 +852,7 @@ export function PrismHomeView({
       const source = audioCtx.createMediaStreamSource(stream);
       startAnalyserMeter(audioCtx, source);
 
-      // Instant client-side barge-in: stop Holi's speech immediately when user begins talking
+      // Instant client-side barge-in with dual-audio echo-ducking threshold (LOG-0012)
       let bargeHits = 0;
       const maybeBargeIn = (micRms: number) => {
         const isAiSpeaking = activeSourcesRef.current.length > 0 || Boolean(window.speechSynthesis?.speaking);
@@ -745,9 +860,10 @@ export function PrismHomeView({
           bargeHits = 0;
           return;
         }
-        if (micRms > 0.085) {
+        // Higher threshold during active speaker playback prevents self-echo interruption
+        if (micRms > 0.145) {
           bargeHits += 1;
-          if (bargeHits >= 3) {
+          if (bargeHits >= 4) {
             bargeHits = 0;
             flushPlayback();
             try {
@@ -774,7 +890,10 @@ export function PrismHomeView({
         worklet.port.onmessage = (ev) => {
           if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
           const { pcm, rms } = ev.data as { pcm: ArrayBuffer; rms: number };
+          const isAiSpeaking = activeSourcesRef.current.length > 0 || Boolean(window.speechSynthesis?.speaking);
           maybeBargeIn(typeof rms === "number" ? rms : 0);
+          // Echo ducking: suppress quiet speaker bleed while Holi is talking (LOG-0012)
+          if (isAiSpeaking && (typeof rms === "number" ? rms : 0) < 0.095) return;
           ws.send(JSON.stringify({ type: "audio", data: bytesToB64(new Uint8Array(pcm)) }));
         };
         source.connect(worklet);
@@ -786,7 +905,10 @@ export function PrismHomeView({
         processor.onaudioprocess = (e) => {
           if (mutedRef.current || ws.readyState !== WebSocket.OPEN) return;
           const input = e.inputBuffer.getChannelData(0);
-          maybeBargeIn(computeRms(input, 2.2));
+          const rms = computeRms(input, 2.2);
+          const isAiSpeaking = activeSourcesRef.current.length > 0 || Boolean(window.speechSynthesis?.speaking);
+          maybeBargeIn(rms);
+          if (isAiSpeaking && rms < 0.095) return;
           ws.send(JSON.stringify({ type: "audio", data: downsampleToPcm16kB64(input, audioCtx.sampleRate) }));
         };
         source.connect(processor);
@@ -851,8 +973,8 @@ export function PrismHomeView({
   };
 
   const handleToggleTalk = () => {
-    if (modeRef.current !== "idle" || connectingRef.current) stopAllVoice();
-    else if (liveReadyRef.current) startGeminiLive();
+    if (modeRef.current !== "idle" || connectingRef.current || retryArmedRef.current) stopAllVoice(false);
+    else if (liveReadyRef.current && navigator.onLine) startGeminiLive();
     else startQuickVoice();
   };
 
@@ -910,6 +1032,7 @@ export function PrismHomeView({
     stopDemo();
     setCommand("");
     pushMsg("user", text);
+    api.appendConversation("user", text).catch(() => {});
 
     if (mode === "gemini_live" && wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "text", text, mode: "immediate" }));
@@ -930,6 +1053,7 @@ export function PrismHomeView({
         } else {
           onChangeState("acting", res.reply);
           pushMsg("holi", res.reply);
+          api.appendConversation("assistant", res.reply).catch(() => {});
           setTimeout(() => onChangeState("done", res.reply), 850);
         }
       } else {
@@ -941,6 +1065,7 @@ export function PrismHomeView({
             ? `टास्क पूरा हुआ: “${text.slice(0, 42)}”`
             : `Task completed for “${text.slice(0, 42)}”`;
         pushMsg("holi", reply);
+        api.appendConversation("assistant", reply).catch(() => {});
         onChangeState("done", reply);
       }
     } catch (err: any) {
@@ -984,7 +1109,7 @@ export function PrismHomeView({
         ];
 
   const activeSwatch = HOLOGRAM_STATES.find((s) => s.id === hologramState)?.swatch ?? "#0D9488";
-  const micActive = mode !== "idle";
+  const micActive = mode !== "idle" || retryCountdown > 0;
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -1012,12 +1137,36 @@ export function PrismHomeView({
             <span>
               {connecting
                 ? `${connectStep || tl.connecting} (${connectElapsed}s)`
-                : micActive
-                  ? `${liveReady ? voice : "Quick Voice"} · ${defaultBackend === "local_windows" ? "Live PC" : "Sandbox"}`
-                  : lang === "hi"
-                    ? "कलर-कोडेड लिक्विड होलोग्राम"
-                    : "Color-Coded Liquid Hologram"}
+                : retryCountdown > 0
+                  ? (lang === "hi" ? `माइक सक्रिय • ${retryCountdown}s में रीकनेक्ट` : `Mic Armed • Reconnecting in ${retryCountdown}s`)
+                  : micActive
+                    ? `${liveReady ? voice : "Quick Voice"} · ${defaultBackend === "local_windows" ? "Live PC" : "Sandbox"}`
+                    : lang === "hi"
+                      ? "कलर-कोडेड लिक्विड होलोग्राम"
+                      : "Color-Coded Liquid Hologram"}
             </span>
+            {isOffline && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                <WifiOff className="h-3 w-3" /> {lang === "hi" ? "ऑफ़लाइन मोड" : "Offline"}
+              </span>
+            )}
+            {quota && (
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                  quota.rate_limited || retryCountdown > 0
+                    ? "bg-amber-500/25 text-amber-200"
+                    : "bg-white/10 text-slate-200"
+                }`}
+                title="Gemini API RPM / RPD usage tracker"
+              >
+                {quota.rpm_used}/{quota.rpm_limit} RPM · {quota.rpd_used}/{quota.rpd_limit} RPD
+              </span>
+            )}
+            {retryCountdown > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
+                <RefreshCw className="h-3 w-3 animate-spin" /> {retryCountdown}s
+              </span>
+            )}
             {ttfaMs !== null && mode === "gemini_live" && (
               <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
                 {tl.ttfaLabel}: {ttfaMs}ms
@@ -1034,7 +1183,7 @@ export function PrismHomeView({
             {connecting ? (
               <button
                 type="button"
-                onClick={stopAllVoice}
+                onClick={() => stopAllVoice(false)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-500"
               >
                 <PhoneOff className="h-3.5 w-3.5" />
@@ -1060,7 +1209,7 @@ export function PrismHomeView({
                 <button
                   type="button"
                   onClick={() => setMuted((m) => !m)}
-                  title={muted ? tl.unmute : tl.mute}
+                  title={`${muted ? tl.unmute : tl.mute} (Ctrl+Shift+M)`}
                   className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition ${
                     muted ? "border-amber-500/60 bg-amber-500/20 text-amber-200" : "liquid-glass-subtle"
                   }`}
@@ -1134,8 +1283,9 @@ export function PrismHomeView({
           </div>
 
           {errorMsg && (
-            <div className="mt-3 flex max-w-md flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
-              <span className="min-w-0 flex-1 break-words">{errorMsg}</span>
+            <div className="mt-3 flex max-w-md items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+              <span className="min-w-0 flex-1 break-words leading-snug">{errorMsg}</span>
               <button
                 type="button"
                 disabled={diagnosing}

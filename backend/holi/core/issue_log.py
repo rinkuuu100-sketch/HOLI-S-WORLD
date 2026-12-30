@@ -34,7 +34,7 @@ def _utc_now_iso() -> str:
 class IssueTaskLogStore:
     """Thread-safe JSON-backed Issue, Bug, Upgrade & Feature Request log."""
 
-    def __init__(self, data_dir: Path | None = None, max_entries: int = 500) -> None:
+    def __init__(self, data_dir: Path | None = None, max_entries: int = 2000) -> None:
         base_dir = Path(data_dir) if data_dir is not None else (Path.home() / ".holi")
         base_dir.mkdir(parents=True, exist_ok=True)
         self.file_path = base_dir / "issue_task_log.json"

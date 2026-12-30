@@ -26,11 +26,14 @@ class HoliPcmCaptureProcessor extends AudioWorkletProcessor {
       const pcm = new Int16Array(this._targetSamples);
       let sq = 0;
       for (let i = 0; i < this._targetSamples; i++) {
-        const s = Math.max(-1, Math.min(1, chunk[i]));
-        sq += s * s;
-        pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        // Soft tanh limiter prevents harsh digital clipping on rapid/loud speech peaks (LOG-0004)
+        const raw = chunk[i];
+        const s = Math.abs(raw) > 0.72 ? Math.tanh(raw * 1.12) : raw;
+        const clamped = Math.max(-1, Math.min(1, s));
+        sq += clamped * clamped;
+        pcm[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
       }
-      const rms = Math.min(1, Math.sqrt(sq / this._targetSamples) * 5.2);
+      const rms = Math.min(1, Math.sqrt(sq / this._targetSamples) * 4.8);
       this.port.postMessage({ pcm: pcm.buffer, rms }, [pcm.buffer]);
     }
     return true;

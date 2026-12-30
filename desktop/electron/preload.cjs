@@ -22,4 +22,9 @@ contextBridge.exposeInMainWorld("holiDesktop", {
     ipcRenderer.on("holi:toggle-voice", handler);
     return () => ipcRenderer.removeListener("holi:toggle-voice", handler);
   },
+  onToggleMute: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on("holi:toggle-mute", handler);
+    return () => ipcRenderer.removeListener("holi:toggle-mute", handler);
+  },
 });

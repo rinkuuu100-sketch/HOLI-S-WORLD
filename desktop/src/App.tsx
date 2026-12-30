@@ -44,13 +44,16 @@ type TabId =
   | "settings"
   | "previews";
 
-export type GlassVariant = "aurora" | "crystal" | "mercury" | "prism_sync";
+export type GlassVariant = "aurora" | "crystal" | "mercury" | "prism_sync" | "sunset" | "emerald" | "midnight";
 
 const GLASS_VARIATIONS: Array<{ id: GlassVariant; labelHi: string; labelEn: string; swatch: string }> = [
   { id: "aurora", labelHi: "ऑरोरा ग्लास", labelEn: "Aurora Glass", swatch: "linear-gradient(135deg,#0D9488,#E97817)" },
   { id: "crystal", labelHi: "क्रिस्टल मिस्ट", labelEn: "Crystal Mist", swatch: "linear-gradient(135deg,#E0F2FE,#FBCFE8)" },
   { id: "mercury", labelHi: "मर्करी डार्क", labelEn: "Obsidian Mercury", swatch: "linear-gradient(135deg,#94A3B8,#1E293B)" },
   { id: "prism_sync", labelHi: "प्रिज्म सिंक", labelEn: "Prism Sync", swatch: "linear-gradient(135deg,#E1306C,#4F46E5,#0D9488)" },
+  { id: "sunset", labelHi: "सनसेट एम्बर", labelEn: "Sunset", swatch: "linear-gradient(135deg,#F97316,#F43F5E)" },
+  { id: "emerald", labelHi: "एमरल्ड", labelEn: "Emerald", swatch: "linear-gradient(135deg,#10B981,#06B6D4)" },
+  { id: "midnight", labelHi: "मिडनाइट", labelEn: "Midnight", swatch: "linear-gradient(135deg,#6366F1,#A855F7)" },
 ];
 
 export default function App() {
@@ -58,7 +61,15 @@ export default function App() {
   const [glass, setGlass] = useState<GlassVariant>(() => {
     try {
       const saved = localStorage.getItem("holi_glass_variant");
-      if (saved === "aurora" || saved === "crystal" || saved === "mercury" || saved === "prism_sync") {
+      if (
+        saved === "aurora" ||
+        saved === "crystal" ||
+        saved === "mercury" ||
+        saved === "prism_sync" ||
+        saved === "sunset" ||
+        saved === "emerald" ||
+        saved === "midnight"
+      ) {
         return saved;
       }
     } catch {}
@@ -361,7 +372,7 @@ export default function App() {
           >
             <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
             <span className="text-sm opacity-65">होली</span>
-            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.7.0"}</span>
+            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.8.0"}</span>
           </button>
 
           <nav
@@ -677,7 +688,7 @@ export default function App() {
       <footer className="relative z-10 mx-auto max-w-[1440px] px-4 pb-5 pt-1 sm:px-6">
         <div className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3 text-xs opacity-90">
           <span>
-            Holi v{status?.version ?? "4.7.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
+            Holi v{status?.version ?? "4.8.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
           </span>
           <div className="flex flex-wrap items-center gap-5">
             {secondaryTabs.map((item) => (
@@ -722,8 +733,9 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="liquid-glass fixed bottom-5 right-5 z-50 rounded-xl px-4 py-2.5 text-xs font-medium shadow-2xl">
-          {toast}
+        <div className="liquid-glass fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-medium shadow-2xl">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+          <span className="min-w-0 leading-snug">{toast}</span>
         </div>
       )}
     </div>

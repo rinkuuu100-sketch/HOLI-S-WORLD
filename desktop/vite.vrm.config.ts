@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import path from "node:path";
 
 export default defineConfig({
+  publicDir: false,
   build: {
     outDir: path.resolve(__dirname, "electron/assets"),
     emptyOutDir: false,

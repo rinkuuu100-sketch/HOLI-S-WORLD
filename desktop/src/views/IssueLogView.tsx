@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   AlertCircle,
   Bug,
   CheckCircle2,
   ClipboardCopy,
   Download,
+  FileJson,
   Mic,
   MicOff,
   Plus,
@@ -13,7 +15,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import { api, type IssueLogEntry, type IssueLogStats } from "../lib/api";
+import { api, type BackgroundTask, type IssueLogEntry, type IssueLogStats } from "../lib/api";
 import type { Lang } from "../lib/i18n";
 
 interface IssueLogViewProps {
@@ -67,6 +69,7 @@ const STATUS_CLS: Record<IssueLogEntry["status"], string> = {
 export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange }) => {
   const hi = lang === "hi";
   const [entries, setEntries] = useState<IssueLogEntry[]>([]);
+  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const [stats, setStats] = useState<IssueLogStats>({
     total: 0,
     open: 0,
@@ -97,8 +100,12 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.listIssueLog({ kind: filterKind, status: filterStatus });
+      const [res, taskRes] = await Promise.all([
+        api.listIssueLog({ kind: filterKind, status: filterStatus, limit: 2000 }),
+        api.listTasks("", 40).catch(() => ({ tasks: [] as BackgroundTask[] })),
+      ]);
       setEntries(res.entries || []);
+      setTasks(taskRes.tasks || []);
       if (res.stats) {
         setStats(res.stats);
         onStatsChange?.(res.stats);
@@ -112,7 +119,7 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
 
   useEffect(() => {
     refresh();
-    const timer = setInterval(refresh, 8000);
+    const timer = setInterval(refresh, 4000);
     return () => clearInterval(timer);
   }, [refresh]);
 
@@ -208,6 +215,32 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
     }
   };
 
+  const handleDownloadJson = async () => {
+    try {
+      const res = await api.getIssueLogHistory();
+      const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `holi-full-log-history-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      flash(hi ? "पूरा लॉग इतिहास JSON डाउनलोड हो गया!" : "Full log history JSON exported!");
+    } catch (err: any) {
+      flash(err?.message || "JSON export failed");
+    }
+  };
+
+  const handleClearTasks = async () => {
+    try {
+      const r = await api.clearTasks();
+      flash(hi ? `${r.removed} पुराने टास्क हटाए गए` : `Cleared ${r.removed} finished tasks`);
+      await refresh();
+    } catch (err: any) {
+      flash(err?.message || "Clear tasks failed");
+    }
+  };
+
   const handleClearResolved = async () => {
     try {
       const r = await api.clearIssueLog(true);
@@ -248,7 +281,15 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
             className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-100 hover:bg-cyan-500/25"
           >
             <Download className="h-3.5 w-3.5" />
-            {hi ? "डाउनलोड" : "Export"}
+            {hi ? "डाउनलोड .md" : "Export .md"}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadJson}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/30 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/25"
+          >
+            <FileJson className="h-3.5 w-3.5" />
+            {hi ? "पूरा इतिहास JSON" : "Full History JSON"}
           </button>
           <button
             type="button"
@@ -270,8 +311,9 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
       </div>
 
       {toast && (
-        <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs text-cyan-100">
-          {toast}
+        <div className="flex items-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs text-cyan-100">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+          <span className="min-w-0 flex-1">{toast}</span>
         </div>
       )}
 
@@ -289,6 +331,82 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
             <div className={`text-xl font-bold ${c.cls}`}>{c.val}</div>
           </div>
         ))}
+      </div>
+
+      {/* Live Background Tasks Progress Panel (LOG-0041) */}
+      <div className="rounded-2xl border border-cyan-400/20 bg-slate-950/35 p-3.5 backdrop-blur-md">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-cyan-200">
+            <Activity className="h-4 w-4 text-cyan-300" />
+            <span>{hi ? "बैकग्राउंड टास्क प्रोग्रेस लॉग" : "Background Tasks Live Progress"}</span>
+            <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-slate-200">
+              {tasks.filter((t) => t.status === "running").length} {hi ? "सक्रिय" : "active"} / {tasks.length}
+            </span>
+          </div>
+          {tasks.some((t) => t.status !== "running") && (
+            <button
+              type="button"
+              onClick={handleClearTasks}
+              className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[10.5px] text-slate-300 hover:bg-white/10"
+            >
+              {hi ? "पुराने टास्क हटाएँ" : "Clear Finished"}
+            </button>
+          )}
+        </div>
+        {tasks.length === 0 ? (
+          <div className="py-2 text-center text-[11px] text-slate-400">
+            {hi
+              ? "कोई बैकग्राउंड कमांड/इंस्टॉल टास्क नहीं चल रहा है। PowerShell, npm या OpenCode चलने पर प्रोग्रेस यहाँ दिखेगी।"
+              : "No background commands or installs tracked yet. PowerShell, npm, OpenCode & winget tasks stream live progress here without stealing focus."}
+          </div>
+        ) : (
+          <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+            {tasks.map((t) => {
+              const badgeCls =
+                t.status === "running"
+                  ? "bg-cyan-500/20 text-cyan-200 border-cyan-400/35"
+                  : t.status === "completed"
+                    ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/35"
+                    : t.status === "failed"
+                      ? "bg-rose-500/20 text-rose-200 border-rose-400/35"
+                      : "bg-amber-500/20 text-amber-200 border-amber-400/35";
+              const pct = Math.max(0, Math.min(100, Math.round(t.progress ?? (t.status === "completed" ? 100 : t.status === "running" ? 45 : 100))));
+              return (
+                <div key={t.id} className="rounded-xl border border-white/10 bg-white/5 p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="font-mono text-[10px] text-slate-400">{t.id}</span>
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize ${badgeCls}`}>
+                        {t.status}
+                      </span>
+                      <span className="truncate font-medium text-white">{t.name || t.command}</span>
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-300">
+                      {typeof t.duration_ms === "number" ? `${t.duration_ms}ms` : ""} {pct}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        t.status === "failed"
+                          ? "bg-rose-500"
+                          : t.status === "completed"
+                            ? "bg-emerald-400"
+                            : "bg-cyan-400"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  {(t.output_tail || t.error) && (
+                    <pre className="mt-1.5 max-h-16 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-950/60 p-1.5 font-mono text-[10px] text-slate-300">
+                      {t.error ? `ERR: ${t.error}` : t.output_tail}
+                    </pre>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Add / Dictate Form */}

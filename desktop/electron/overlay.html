@@ -15,6 +15,7 @@
         height: 100%;
         overflow: hidden;
         background: transparent !important;
+        color-scheme: dark;
         user-select: none;
         font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
       }
@@ -91,6 +92,9 @@
         height: 100%;
         pointer-events: none;
         z-index: 3;
+        transform: translateZ(0);
+        backface-visibility: hidden;
+        will-change: transform;
         mask-image: radial-gradient(ellipse 46% 45% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.58) 78%, transparent 99%);
         -webkit-mask-image: radial-gradient(ellipse 46% 45% at 50% 48%, #000 54%, rgba(0, 0, 0, 0.58) 78%, transparent 99%);
       }
@@ -101,6 +105,9 @@
         display: block;
         pointer-events: none;
         z-index: 2;
+        transform: translateZ(0);
+        backface-visibility: hidden;
+        will-change: transform;
       }
       #avatar-canvas.hidden {
         display: none;
@@ -113,6 +120,9 @@
         display: none;
         pointer-events: none;
         z-index: 2;
+        transform: translateZ(0);
+        backface-visibility: hidden;
+        will-change: transform;
       }
       #vrm-canvas.active {
         display: block;
@@ -140,6 +150,10 @@
       #error-toast {
         position: relative;
         z-index: 6;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
         max-width: min(320px, 94%);
         padding: 6px 12px;
         border-radius: 12px;
@@ -148,7 +162,7 @@
         color: #fef2f2;
         font-size: 10.5px;
         line-height: 1.35;
-        text-align: center;
+        text-align: left;
         backdrop-filter: blur(18px);
         box-shadow: 0 10px 26px rgba(239, 68, 68, 0.32);
         cursor: pointer;
@@ -394,7 +408,7 @@
 
           <div>
             <div class="panel-row-label">
-              <span>Avatar Size</span>
+              <span>Avatar Size & Display</span>
               <span id="size-readout">Medium</span>
             </div>
             <div class="chip-grid-4">
@@ -402,6 +416,9 @@
               <button class="chip-btn active" data-size="md">Med</button>
               <button class="chip-btn" data-size="lg">Large</button>
               <button class="chip-btn" data-size="full">Full</button>
+            </div>
+            <div style="margin-top:4px;">
+              <button id="btn-next-monitor" class="chip-btn" style="width:100%;">Next Monitor ↗</button>
             </div>
           </div>
 
@@ -621,6 +638,7 @@
           bolo: ["MBP","O","STDN","O"], sun: ["STDN","OO","STDN"], sunao: ["STDN","OO","STDN","AA","O"],
           batao: ["MBP","UH","STDN","AA","O"], shukriya: ["SHCH","OO","KG","STDN","EE","AA"],
           rahi: ["STDN","UH","H","EE"], gayi: ["KG","UH","EE"],
+          antigravity: ["AE","STDN","STDN","EE","KG","STDN","AE","FV","EE","STDN","EE"],
         };
 
         const HINDI_WORD_MAP = {
@@ -634,6 +652,8 @@
           "करूँ": ["KG","UH","STDN","OO"], "करूं": ["KG","UH","STDN","OO"], "कैसे": ["KG","AE","STDN","EH"],
           "लिए": ["STDN","EE","EH"], "बाय": ["MBP","AA","EE"], "होली": ["H","O","STDN","EE"],
           "रही": ["STDN","UH","H","EE"], "गई": ["KG","UH","EE"],
+          "एंटी-ग्रैविटी": ["AE","STDN","STDN","EE","KG","STDN","AE","FV","EE","STDN","EE"],
+          "एंटीग्रैविटी": ["AE","STDN","STDN","EE","KG","STDN","AE","FV","EE","STDN","EE"],
         };
 
         function isHindiText(t) { return /[\u0900-\u097F]/.test(t); }
@@ -829,7 +849,15 @@
         function showErrorToast(msg) {
           const text = String(msg || "").trim();
           if (!text) return;
-          errorToast.textContent = text;
+          errorToast.innerHTML = "";
+          const icon = document.createElement("span");
+          icon.textContent = "⚠";
+          icon.style.cssText = "display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:16px;height:16px;border-radius:999px;background:rgba(254,202,202,0.18);font-size:10px;line-height:1;";
+          const body = document.createElement("span");
+          body.textContent = text;
+          body.style.cssText = "flex:1;min-width:0;line-height:1.35;";
+          errorToast.appendChild(icon);
+          errorToast.appendChild(body);
           errorToast.classList.remove("hidden");
           if (errorTimer) clearTimeout(errorTimer);
           errorTimer = setTimeout(() => errorToast.classList.add("hidden"), 5500);
@@ -1330,6 +1358,19 @@
 
         if (window.holiOverlay?.onState) window.holiOverlay.onState(applyStatePayload);
         if (window.holiOverlay?.onLip) window.holiOverlay.onLip(handleLipPacket);
+        if (window.holiOverlay?.onToggleMute) {
+          window.holiOverlay.onToggleMute(() => {
+            // Main window owns authoritative mute/mic state & pushes updated micActive via holi:overlay-state
+            impulse.bounce = 0.22;
+          });
+        }
+        const btnNextMonitor = document.getElementById("btn-next-monitor");
+        if (btnNextMonitor) {
+          btnNextMonitor.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (window.holiOverlay?.moveNextMonitor) window.holiOverlay.moveNextMonitor();
+          });
+        }
 
         // ------------------------------------------------------------------
         // 6. Audio-Reactive Floating Particles Layer (User Voice ONLY!)
@@ -1341,15 +1382,20 @@
           const ctx = particlesCanvas.getContext("2d");
           if (!ctx) return;
 
+          let resizeRaf = 0;
           const resize = () => {
+            resizeRaf = 0;
             const rect = particlesCanvas.getBoundingClientRect();
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             particlesCanvas.width = Math.max(128, Math.round(rect.width * dpr));
             particlesCanvas.height = Math.max(128, Math.round(rect.height * dpr));
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           };
+          const scheduleResize = () => {
+            if (!resizeRaf) resizeRaf = requestAnimationFrame(resize);
+          };
           resize();
-          const ro = new ResizeObserver(resize);
+          const ro = new ResizeObserver(scheduleResize);
           ro.observe(particlesCanvas);
 
           const MAX_PAIRS = 43;
@@ -1976,15 +2022,20 @@
           };
           img.src = AVATAR_SRC;
 
+          let avatarResizeRaf = 0;
           const resize = () => {
+            avatarResizeRaf = 0;
             const rect = canvas.getBoundingClientRect();
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             const dim = Math.max(256, Math.round(Math.max(rect.width, rect.height, 224) * dpr));
             if (canvas.width !== dim || canvas.height !== dim) { canvas.width = dim; canvas.height = dim; }
             gl.viewport(0, 0, canvas.width, canvas.height);
           };
+          const scheduleAvatarResize = () => {
+            if (!avatarResizeRaf) avatarResizeRaf = requestAnimationFrame(resize);
+          };
           resize();
-          const ro = new ResizeObserver(resize);
+          const ro = new ResizeObserver(scheduleAvatarResize);
           ro.observe(canvas);
 
           const pointer = { x: 0, y: 0 };
@@ -2164,13 +2215,15 @@
                 speechBrowLift = pNod * 0.0034 + speechIntensityTarget * 0.0022 + loudSnap * 0.0040 + speechEmotion.browBias;
                 targetNod = pNod * (0.58 + loudSnap * 0.50) + speechIntensityTarget * 0.26;
               } else {
-                const gate = smoothstep(0.014, 0.068, rawEnergy);
-                speechOpenTarget = Math.min(1, fOpen * dynScale * gate);
+                const gate = smoothstep(0.012, 0.055, rawEnergy);
+                const syllabicPulse = 0.72 + 0.28 * Math.sin(simTime * 15.5) * (0.5 + 0.5 * Math.sin(simTime * 4.3));
+                const audioOnlyOpen = Math.max(fOpen, 0.20 + rawEnergy * 0.72) * syllabicPulse;
+                speechOpenTarget = Math.min(1, audioOnlyOpen * Math.max(0.55, dynScale) * gate);
                 speechWidthTarget = fWidth;
                 speechRoundTarget = fRound;
-                speechTeethTarget = Math.min(0.92, fTeeth * (0.62 + speechVocalLevel * 0.55));
+                speechTeethTarget = Math.min(0.92, Math.max(fTeeth, rawEnergy * 0.35) * (0.62 + speechVocalLevel * 0.55));
                 speechSmileRelaxTarget = fRelax;
-                speechIntensityTarget = fInt * gate;
+                speechIntensityTarget = Math.max(fInt, rawEnergy * 0.85) * gate;
                 speechBrowLift = speechIntensityTarget * 0.0032 + loudSnap * 0.0038 + speechEmotion.browBias;
                 targetNod = speechIntensityTarget * (0.32 + loudSnap * 0.36);
               }

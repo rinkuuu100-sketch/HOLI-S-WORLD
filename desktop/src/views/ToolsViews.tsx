@@ -382,10 +382,17 @@ export function SettingsView({
   const [wakeEnabled, setWakeEnabled] = useState<boolean>(false);
   const [wakeModel, setWakeModel] = useState<string>("hey_jarvis");
   const [wakeCustomPath, setWakeCustomPath] = useState<string>("");
+  const [customWakePhrase, setCustomWakePhrase] = useState<string>("Hey Holi");
   const [wakeBackend, setWakeBackend] = useState<string>("not_loaded");
   const [wakeBuiltinList, setWakeBuiltinList] = useState<string[]>(["hey_holi_custom", "hey_jarvis", "alexa", "hey_mycroft"]);
   const [enrolling, setEnrolling] = useState<boolean>(false);
   const [voiceMsg, setVoiceMsg] = useState<string>("");
+
+  const [allowExternalInstalls, setAllowExternalInstalls] = useState<boolean>(false);
+  const [geminiRpmLimit, setGeminiRpmLimit] = useState<number>(5);
+  const [geminiRpdLimit, setGeminiRpdLimit] = useState<number>(20);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updateMsg, setUpdateMsg] = useState<string>("");
 
   const [monitorInfo, setMonitorInfo] = useState<{ width: number; height: number; dpi: number; scale: number } | null>(null);
 
@@ -469,6 +476,10 @@ export function SettingsView({
     }
     if (settings.wake_word_model) setWakeModel(settings.wake_word_model);
     if (typeof settings.custom_wake_word_path === "string") setWakeCustomPath(settings.custom_wake_word_path);
+    if (typeof settings.custom_wake_word_phrase === "string") setCustomWakePhrase(settings.custom_wake_word_phrase);
+    if (typeof settings.allow_external_installs === "boolean") setAllowExternalInstalls(settings.allow_external_installs);
+    if (typeof settings.gemini_rpm_limit === "number") setGeminiRpmLimit(settings.gemini_rpm_limit);
+    if (typeof settings.gemini_rpd_limit === "number") setGeminiRpdLimit(settings.gemini_rpd_limit);
     setLocalEnabled(Boolean(p.local_enabled));
     setLocalUrl(p.local_base_url || "http://127.0.0.1:11434/v1");
     setLocalModel(p.local_model || "qwen2.5-vl:7b");
@@ -503,6 +514,10 @@ export function SettingsView({
         wake_word_enabled: wakeEnabled,
         wake_word_model: wakeModel,
         custom_wake_word_path: wakeCustomPath.trim(),
+        custom_wake_word_phrase: customWakePhrase.trim() || "Hey Holi",
+        allow_external_installs: allowExternalInstalls,
+        gemini_rpm_limit: Math.max(1, Math.min(1000, Number(geminiRpmLimit) || 5)),
+        gemini_rpd_limit: Math.max(1, Math.min(100000, Number(geminiRpdLimit) || 20)),
         default_backend: defaultBackend,
         omniparser_endpoint: omniUrl.trim(),
         e2b_sandbox_url: e2bUrl.trim(),
@@ -951,11 +966,99 @@ export function SettingsView({
               />
             </label>
           </div>
+          <label className="block text-[11px] text-slate-400">
+            {lang === "hi" ? "कस्टम वेक वर्ड (Custom Wake Phrase)" : "Custom Wake Word Phrase (LOG-0015)"}
+            <input
+              value={customWakePhrase}
+              onChange={(e) => setCustomWakePhrase(e.target.value)}
+              placeholder="Hey Holi"
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B0E17] px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
           <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
             <span>VAD: {vadBackend}</span>
             <span>•</span>
             <span>Wake: {wakeBackend}</span>
           </div>
+        </div>
+      </div>
+
+      {/* Gemini Quota Limits, External Software Installs & Auto-Update Check (LOG-0009, LOG-0018, LOG-0040) */}
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0D111C] p-3 text-xs text-slate-200">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="text-[11px] text-slate-400">
+            {lang === "hi" ? "Gemini RPM लिमिट (प्रति मिनट)" : "Gemini RPM Limit (per minute)"}
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              value={geminiRpmLimit}
+              onChange={(e) => setGeminiRpmLimit(Math.max(1, Number(e.target.value) || 5))}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B0E17] px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+          <label className="text-[11px] text-slate-400">
+            {lang === "hi" ? "Gemini RPD लिमिट (प्रति दिन)" : "Gemini RPD Limit (per day)"}
+            <input
+              type="number"
+              min={1}
+              max={100000}
+              value={geminiRpdLimit}
+              onChange={(e) => setGeminiRpdLimit(Math.max(1, Number(e.target.value) || 20))}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B0E17] px-2.5 py-1.5 text-xs text-slate-100"
+            />
+          </label>
+        </div>
+
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2">
+          <span className="text-[11px] text-amber-100">
+            {lang === "hi"
+              ? "बाहरी सॉफ्टवेयर इंस्टॉल अनुमति दें (winget / choco / scoop / npm / pip)"
+              : "Allow external software installation via winget / choco / scoop / npm / pip (LOG-0040)"}
+          </span>
+          <input
+            type="checkbox"
+            checked={allowExternalInstalls}
+            onChange={(e) => setAllowExternalInstalls(e.target.checked)}
+          />
+        </label>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={async () => {
+              setCheckingUpdate(true);
+              setUpdateMsg("");
+              try {
+                const u = await api.checkUpdates();
+                if (!u.ok) {
+                  setUpdateMsg(lang === "hi" ? `अपडेट चेक ऑफ़लाइन: ${u.error || "network"}` : `Update check offline: ${u.error || "network"}`);
+                } else if (u.update_available) {
+                  setUpdateMsg(
+                    lang === "hi"
+                      ? `नया वर्ज़न उपलब्ध है: v${u.latest_version} (मौजूदा: v${u.current_version})`
+                      : `Update available: v${u.latest_version} (current: v${u.current_version})`
+                  );
+                } else {
+                  setUpdateMsg(
+                    lang === "hi"
+                      ? `✓ होली अप-टू-डेट है (v${u.current_version})`
+                      : `✓ Holi is up to date (v${u.current_version})`
+                  );
+                }
+              } catch (err: any) {
+                setUpdateMsg(`✕ ${err?.message || err}`);
+              } finally {
+                setCheckingUpdate(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+          >
+            {checkingUpdate ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+            {lang === "hi" ? "अपडेट चेक करें" : "Check Updates"}
+          </button>
+          {updateMsg && <span className="text-[11px] text-cyan-200">{updateMsg}</span>}
         </div>
       </div>
 

@@ -191,7 +191,88 @@ export const api = {
     request<{ markdown: string; stats: IssueLogStats }>(
       `/api/issue-log/export${status ? `?status=${encodeURIComponent(status)}` : ""}`
     ),
+  exportIssueLogJson: (status = "") =>
+    request<{ schema_version: string; format: string; entries: IssueLogEntry[]; stats: IssueLogStats }>(
+      `/api/issue-log/export?format=json${status ? `&status=${encodeURIComponent(status)}` : ""}`
+    ),
+  getIssueLogHistory: () =>
+    request<{
+      schema_version: string;
+      app_version: string;
+      entries: IssueLogEntry[];
+      stats: IssueLogStats;
+      background_tasks: BackgroundTask[];
+      quota: GeminiQuota;
+    }>("/api/issue-log/history"),
+
+  listTasks: (status = "", limit = 80) =>
+    request<{ tasks: BackgroundTask[] }>(
+      `/api/tasks?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ""}`
+    ),
+  clearTasks: () => request<{ ok: boolean; removed: number }>("/api/tasks", { method: "DELETE" }),
+
+  getQuota: () => request<GeminiQuota>("/api/quota"),
+
+  getConversation: (limit = 40) => request<{ turns: ConversationTurn[] }>(`/api/conversation?limit=${limit}`),
+  appendConversation: (role: "user" | "assistant", text: string) =>
+    request<{ ok: boolean; entry: ConversationTurn | null }>("/api/conversation", {
+      method: "POST",
+      body: JSON.stringify({ role, text }),
+    }),
+  clearConversation: () => request<{ ok: boolean; cleared: number }>("/api/conversation", { method: "DELETE" }),
+
+  getClipboard: () => request<{ ok: boolean; text: string }>("/api/clipboard"),
+  setClipboard: (text: string) =>
+    request<{ ok: boolean; length: number }>("/api/clipboard", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
+  checkUpdates: () =>
+    request<{
+      ok: boolean;
+      offline?: boolean;
+      current_version: string;
+      latest_version?: string;
+      update_available?: boolean;
+      release_url?: string;
+      error?: string;
+    }>("/api/updates/check"),
 };
+
+export interface BackgroundTask {
+  id: string;
+  name: string;
+  command: string;
+  category: string;
+  status: "running" | "completed" | "failed" | "simulated" | "interrupted";
+  progress: number;
+  started_at: string;
+  updated_at: string;
+  ended_at?: string | null;
+  duration_ms?: number;
+  output_tail?: string;
+  error?: string;
+}
+
+export interface GeminiQuota {
+  rpm_used: number;
+  rpm_limit: number;
+  rpd_used: number;
+  rpd_limit: number;
+  rpm_reset_in_s?: number;
+  rpd_reset_in_s?: number;
+  rate_limited: boolean;
+  retry_after_s: number;
+  reason?: string;
+  day_key?: string;
+}
+
+export interface ConversationTurn {
+  role: "user" | "assistant" | string;
+  text: string;
+  timestamp: string;
+}
 
 export interface IssueLogEntry {
   id: string;

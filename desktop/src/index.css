@@ -88,6 +88,57 @@
   --holi-blob-3: rgba(255, 255, 255, 0.12);
 }
 
+/* Variation 5: Sunset Amber (Warm Saffron & Rose Glow) */
+:root[data-glass="sunset"] {
+  --holi-canvas: #140a0e;
+  --holi-glass: rgba(38, 18, 26, 0.56);
+  --holi-glass-strong: rgba(28, 12, 20, 0.76);
+  --holi-surface: rgba(38, 18, 26, 0.62);
+  --holi-surface-soft: rgba(255, 224, 196, 0.08);
+  --holi-border: rgba(251, 146, 60, 0.22);
+  --holi-rim: rgba(254, 215, 170, 0.30);
+  --holi-ink: #fff7ed;
+  --holi-muted: #fdba74;
+  --holi-shadow: 0 24px 68px -22px rgba(234, 88, 12, 0.26);
+  --holi-blob-1: rgba(249, 115, 22, 0.34);
+  --holi-blob-2: rgba(244, 63, 94, 0.28);
+  --holi-blob-3: rgba(250, 204, 21, 0.20);
+}
+
+/* Variation 6: Emerald Matrix (Calm Deep Forest Glass) */
+:root[data-glass="emerald"] {
+  --holi-canvas: #061310;
+  --holi-glass: rgba(12, 34, 28, 0.56);
+  --holi-glass-strong: rgba(8, 26, 22, 0.76);
+  --holi-surface: rgba(12, 34, 28, 0.62);
+  --holi-surface-soft: rgba(167, 243, 208, 0.07);
+  --holi-border: rgba(52, 211, 153, 0.20);
+  --holi-rim: rgba(167, 243, 208, 0.28);
+  --holi-ink: #ecfdf5;
+  --holi-muted: #6ee7b7;
+  --holi-shadow: 0 24px 68px -22px rgba(16, 185, 129, 0.24);
+  --holi-blob-1: rgba(16, 185, 129, 0.30);
+  --holi-blob-2: rgba(6, 182, 212, 0.24);
+  --holi-blob-3: rgba(20, 184, 166, 0.22);
+}
+
+/* Variation 7: Midnight Indigo (Deep OLED Violet Glass) */
+:root[data-glass="midnight"] {
+  --holi-canvas: #05050d;
+  --holi-glass: rgba(18, 16, 40, 0.60);
+  --holi-glass-strong: rgba(12, 10, 28, 0.80);
+  --holi-surface: rgba(18, 16, 40, 0.66);
+  --holi-surface-soft: rgba(199, 210, 254, 0.07);
+  --holi-border: rgba(129, 140, 248, 0.22);
+  --holi-rim: rgba(199, 210, 254, 0.30);
+  --holi-ink: #eef2ff;
+  --holi-muted: #a5b4fc;
+  --holi-shadow: 0 26px 72px -20px rgba(79, 70, 229, 0.30);
+  --holi-blob-1: rgba(99, 102, 241, 0.32);
+  --holi-blob-2: rgba(168, 85, 247, 0.26);
+  --holi-blob-3: rgba(56, 189, 248, 0.18);
+}
+
 .holi-dark-island {
   --holi-canvas: #0d1117;
   --holi-surface: rgba(18, 24, 36, 0.78);

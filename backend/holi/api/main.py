@@ -22,9 +22,12 @@ from holi.control.code_runner import CodeRunner
 from holi.control.desktop_driver import DesktopDriver
 from holi.control.sandbox import ExecutionSandboxManager
 from holi.core.config import ConfigStore
+from holi.core.conversation_store import ConversationMemoryStore
 from holi.core.events import EventBus
 from holi.core.issue_log import IssueTaskLogStore
 from holi.core.llm import UnifiedLLMClient
+from holi.core.rate_limiter import GeminiRateLimiter
+from holi.core.task_tracker import BackgroundTaskTracker
 from holi.core.models import ExecutionBackend, MemoryEntry, RouterPolicy
 from holi.core.safety import SafetyGate, classify_action_risk
 from holi.core.models import ModalityLayer
@@ -147,7 +150,14 @@ class HoliAppContext:
             use_nut_bridge=cfg.use_nut_bridge,
             nut_bridge_url=cfg.nut_bridge_url,
         )
-        self.code_runner = CodeRunner()
+        self.task_tracker = BackgroundTaskTracker(data_dir=self.config_store.data_dir)
+        self.rate_limiter = GeminiRateLimiter(
+            data_dir=self.config_store.data_dir,
+            rpm_limit=cfg.gemini_rpm_limit,
+            rpd_limit=cfg.gemini_rpd_limit,
+        )
+        self.conversation_store = ConversationMemoryStore(data_dir=self.config_store.data_dir)
+        self.code_runner = CodeRunner(task_tracker=self.task_tracker)
         self.browser = BrowserAgentEngine()
         self.sandbox = ExecutionSandboxManager(cfg)
         self.vad = VoiceActivityDetector(silero_onnx_path=cfg.silero_vad_onnx_path)
@@ -167,12 +177,17 @@ class HoliAppContext:
             self.safety_gate,
             parser=self.parser,
             issue_log=self.issue_log,
+            conversation_store=self.conversation_store,
+            task_tracker=self.task_tracker,
+            config_store=self.config_store,
         )
         self.live_bridge = LiveVoiceBridge(
             self.pc_executor,
             vad=self.vad,
             speaker_verifier=self.speaker_verifier,
             wake_word=self.wake_word,
+            rate_limiter=self.rate_limiter,
+            conversation_store=self.conversation_store,
         )
         self.replayer = WorkflowReplayer(self.storage, self.parser, self.driver, self.code_runner, self.browser)
         self.evaluator = OfflineEvaluator(self.storage, self.parser, self.browser)
@@ -199,6 +214,7 @@ class HoliAppContext:
         self.driver.use_nut_bridge = cfg.use_nut_bridge
         self.driver.nut_bridge_url = cfg.nut_bridge_url
         self.sandbox.update_config(cfg)
+        self.rate_limiter.update_limits(cfg.gemini_rpm_limit, cfg.gemini_rpd_limit)
         self.speaker_verifier.update_settings(
             model_path=cfg.speaker_model_path,
             threshold=cfg.speaker_threshold,
@@ -742,20 +758,119 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             except Exception:
                 pass
 
-    # Automated Issue & Task Log (auto-captured UI/command errors + voice/manual upgrades)
+    # Automated Issue & Task Log (full history retrieval + external API JSON/Markdown access, LOG-0045)
     @app.get("/api/issue-log")
-    async def list_issue_log(kind: str = "", status: str = "", limit: int = 200) -> dict[str, Any]:
+    async def list_issue_log(kind: str = "", status: str = "", limit: int = 2000) -> dict[str, Any]:
         return {
-            "entries": ctx.issue_log.list_entries(kind=kind, status=status, limit=max(1, min(500, limit))),
+            "schema_version": "1.0",
+            "entries": ctx.issue_log.list_entries(kind=kind, status=status, limit=max(1, min(2000, limit))),
             "stats": ctx.issue_log.stats(),
         }
 
-    @app.get("/api/issue-log/export")
-    async def export_issue_log(status: str = "") -> dict[str, Any]:
+    @app.get("/api/issue-log/history")
+    async def full_issue_log_history() -> dict[str, Any]:
         return {
+            "schema_version": "1.0",
+            "app_version": __version__,
+            "entries": ctx.issue_log.list_entries(kind="all", status="all", limit=2000),
+            "stats": ctx.issue_log.stats(),
+            "background_tasks": ctx.task_tracker.list_tasks(status="all", limit=120),
+            "quota": ctx.rate_limiter.status(),
+        }
+
+    @app.get("/api/issue-log/export")
+    async def export_issue_log(status: str = "", format: str = "markdown") -> dict[str, Any]:
+        fmt = (format or "markdown").strip().lower()
+        if fmt == "json":
+            return {
+                "schema_version": "1.0",
+                "format": "json",
+                "entries": ctx.issue_log.list_entries(status=status, limit=2000),
+                "stats": ctx.issue_log.stats(),
+            }
+        return {
+            "format": "markdown",
             "markdown": ctx.issue_log.export_markdown(status=status),
             "stats": ctx.issue_log.stats(),
         }
+
+    # Background Task Progress Tracker (LOG-0041)
+    @app.get("/api/tasks")
+    async def list_background_tasks(status: str = "", limit: int = 80) -> dict[str, Any]:
+        return {"tasks": ctx.task_tracker.list_tasks(status=status, limit=max(1, min(200, limit)))}
+
+    @app.delete("/api/tasks")
+    async def clear_background_tasks() -> dict[str, Any]:
+        return {"ok": True, "removed": ctx.task_tracker.clear_finished()}
+
+    # Gemini API RPM/RPD Quota Tracker (LOG-0018, LOG-0019, LOG-0020)
+    @app.get("/api/quota")
+    async def get_gemini_quota() -> dict[str, Any]:
+        return ctx.rate_limiter.status()
+
+    # Persistent Conversation Memory across restarts (LOG-0016, LOG-0003)
+    @app.get("/api/conversation")
+    async def get_conversation(limit: int = 40) -> dict[str, Any]:
+        return {"turns": ctx.conversation_store.recent_turns(limit=max(1, min(120, limit)))}
+
+    @app.post("/api/conversation")
+    async def append_conversation(body: dict[str, Any]) -> dict[str, Any]:
+        entry = ctx.conversation_store.append_turn(str(body.get("role", "user")), str(body.get("text", "")))
+        return {"ok": entry is not None, "entry": entry}
+
+    @app.delete("/api/conversation")
+    async def clear_conversation() -> dict[str, Any]:
+        return {"ok": True, "cleared": ctx.conversation_store.clear()}
+
+    # Fast Clipboard Sync (LOG-0008)
+    @app.get("/api/clipboard")
+    async def api_get_clipboard() -> dict[str, Any]:
+        from holi.control.pc_actions import win32_get_clipboard
+
+        return {"ok": True, "text": win32_get_clipboard() if sys.platform == "win32" else ""}
+
+    @app.post("/api/clipboard")
+    async def api_set_clipboard(body: dict[str, Any]) -> dict[str, Any]:
+        from holi.control.pc_actions import win32_set_clipboard
+
+        text = str(body.get("text", ""))
+        ok = win32_set_clipboard(text) if sys.platform == "win32" else True
+        return {"ok": ok, "length": len(text)}
+
+    # Background Auto-Update Check (LOG-0009)
+    @app.get("/api/updates/check")
+    async def check_updates() -> dict[str, Any]:
+        import httpx
+
+        def _parse_ver(v: str) -> tuple[int, ...]:
+            parts = []
+            for p in v.lstrip("vV").split("."):
+                try:
+                    parts.append(int(p))
+                except Exception:
+                    parts.append(0)
+            return tuple(parts)
+
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                r = await client.get(
+                    "https://api.github.com/repos/rinkuuu100-sketch/oneblended/releases/latest",
+                    headers={"Accept": "application/vnd.github+json"},
+                )
+            if r.status_code != 200:
+                return {"ok": False, "offline": True, "current_version": __version__, "error": f"GitHub HTTP {r.status_code}"}
+            data = r.json()
+            latest = str(data.get("tag_name") or __version__).lstrip("vV")
+            has_update = _parse_ver(latest) > _parse_ver(__version__)
+            return {
+                "ok": True,
+                "current_version": __version__,
+                "latest_version": latest,
+                "update_available": has_update,
+                "release_url": str(data.get("html_url") or ""),
+            }
+        except Exception as exc:
+            return {"ok": False, "offline": True, "current_version": __version__, "error": str(exc)[:180]}
 
     @app.post("/api/issue-log")
     async def add_issue_log(body: dict[str, Any]) -> dict[str, Any]:

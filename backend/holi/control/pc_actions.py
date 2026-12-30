@@ -112,15 +112,61 @@ _APP_ALIASES: dict[str, str] = {
     "powerpoint": "powerpnt",
     "spotify": "spotify:",
     "whatsapp": "whatsapp:",
+    "camera": "microsoft.windows.camera:",
+    "windows camera": "microsoft.windows.camera:",
+    "cam": "microsoft.windows.camera:",
+    "कैमरा": "microsoft.windows.camera:",
+    "photos": "ms-photos:",
+    "microsoft photos": "ms-photos:",
+    "फ़ोटो": "ms-photos:",
+    "फोटो": "ms-photos:",
+    "store": "ms-windows-store:",
+    "microsoft store": "ms-windows-store:",
+    "clock": "ms-clock:",
+    "alarm": "ms-clock:",
+    "snipping tool": "ms-screenclip:",
+    "screenshot": "ms-screenclip:",
+    "sticky notes": "ms-stickynotes:",
+    "discord": "discord:",
+    "telegram": "tg:",
+    "vlc": "vlc",
+    "firefox": "firefox",
+    "brave": "brave",
+    "opencode": "opencode",
+    "open code": "opencode",
     "youtube": "https://www.youtube.com",
     "यूट्यूब": "https://www.youtube.com",
     "gmail": "https://mail.google.com",
     "जीमेल": "https://mail.google.com",
 }
 
+# Reliable Win11 shell:AppsFolder AUMIDs when URI protocol launch stalls (e.g., Insider Preview 10.0.29728)
+_UWP_AUMID_MAP: dict[str, str] = {
+    "camera": "Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
+    "windows camera": "Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
+    "cam": "Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
+    "कैमरा": "Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
+    "photos": "Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
+    "calculator": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+    "calc": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+    "notepad": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+    "store": "Microsoft.WindowsStore_8wekyb3d8bbwe!App",
+    "clock": "Microsoft.WindowsAlarms_8wekyb3d8bbwe!App",
+    "snipping tool": "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+    "whatsapp": "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+}
+
+
+def _open_clipboard_retry(user32: Any, attempts: int = 4, delay_s: float = 0.015) -> bool:
+    for _ in range(attempts):
+        if user32.OpenClipboard(0):
+            return True
+        time.sleep(delay_s)
+    return False
+
 
 def win32_set_clipboard(text: str) -> bool:
-    """Write Unicode text (supports Hindi/Devanagari/Emoji) to Windows clipboard via ctypes."""
+    """Write Unicode text (supports Hindi/Devanagari/Emoji) to Windows clipboard via ctypes with contention retry."""
     if not _IS_WIN:
         return False
     try:
@@ -142,7 +188,7 @@ def win32_set_clipboard(text: str) -> bool:
         user32.SetClipboardData.restype = wintypes.HANDLE
 
         data = text.encode("utf-16-le") + b"\x00\x00"
-        if not user32.OpenClipboard(0):
+        if not _open_clipboard_retry(user32):
             return False
         try:
             user32.EmptyClipboard()
@@ -163,7 +209,7 @@ def win32_set_clipboard(text: str) -> bool:
 
 
 def win32_get_clipboard() -> str:
-    """Read Unicode text from Windows clipboard via ctypes."""
+    """Read Unicode text from Windows clipboard via ctypes with contention retry."""
     if not _IS_WIN:
         return ""
     try:
@@ -179,7 +225,7 @@ def win32_get_clipboard() -> str:
         kernel32.GlobalLock.restype = ctypes.c_void_p
         kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
 
-        if not user32.OpenClipboard(0):
+        if not _open_clipboard_retry(user32):
             return ""
         try:
             h_data = user32.GetClipboardData(CF_UNICODETEXT)
@@ -532,6 +578,7 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
             "properties": {
                 "query": {"type": "string", "description": "Optional text filter to match a button/chat/contact/element label"},
                 "window_title": {"type": "string", "description": "Optional partial window title to target (e.g., 'WhatsApp', 'Edge', 'Chrome')"},
+                "focus_window": {"type": "boolean", "description": "If true, bring the target window to front. Leave false/omitted for background checks."},
             },
         },
     },
@@ -568,12 +615,65 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "name": "list_issue_log",
-        "description": "Read entries and open counts from Holi's centralized Issue & Task Log.",
+        "description": "Read full history entries and open counts from Holi's centralized Issue & Task Log.",
         "parameters": {
             "type": "object",
             "properties": {
                 "status": {"type": "string", "enum": ["all", "open", "reviewing", "resolved", "dismissed"]},
                 "kind": {"type": "string", "enum": ["all", "ui_error", "command_failure", "issue", "upgrade", "feature_request"]},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "position_window",
+        "description": "Position, snap, resize, or move a browser or app window across the screen or to another monitor using DPI-aware workArea bounds.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "window_title": {"type": "string", "description": "Optional partial window title (e.g., 'Chrome', 'Edge', 'WhatsApp', 'browser'); empty uses foreground window"},
+                "position": {
+                    "type": "string",
+                    "enum": ["left", "right", "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right", "center", "maximize", "minimize", "next_monitor"],
+                },
+            },
+            "required": ["position"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "system_sleep",
+        "description": "Put the Windows 10/11 PC into sleep/suspend mode cleanly (safe sleep, NOT shutdown).",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "install_software",
+        "description": "Install external software or packages on Windows x64 via winget, choco, scoop, npm, or pip (tracked in Background Tasks log; requires allow_external_installs enabled in Settings).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Package ID or name (e.g., 'VideoLAN.VLC', 'Git.Git', 'opencode-ai')"},
+                "manager": {"type": "string", "enum": ["winget", "choco", "scoop", "npm", "pip"]},
+            },
+            "required": ["package"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "clear_conversation_context",
+        "description": "Clear Holi's persistent conversation memory/context history immediately.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "list_background_tasks",
+        "description": "Check live status and progress of running or recent background commands, npm/OpenCode scripts, and software installations without popping up windows.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["all", "running", "completed", "failed"]},
                 "limit": {"type": "integer"},
             },
         },
@@ -591,12 +691,18 @@ class LivePCActionExecutor:
         safety_gate: SafetyGate,
         parser: Any | None = None,
         issue_log: Any | None = None,
+        conversation_store: Any | None = None,
+        task_tracker: Any | None = None,
+        config_store: Any | None = None,
     ) -> None:
         self.driver = driver
         self.code_runner = code_runner
         self.safety_gate = safety_gate
         self.parser = parser
         self.issue_log = issue_log
+        self.conversation_store = conversation_store
+        self.task_tracker = task_tracker
+        self.config_store = config_store
         self._last_elements: list[Any] = []
         self._last_clipboard_sim = "https://example.com"
         if _IS_WIN:
@@ -717,19 +823,92 @@ class LivePCActionExecutor:
 
             if name == "open_app":
                 raw_name = str(args.get("app_name", "")).strip().lower()
+                if not raw_name:
+                    return {"ok": False, "tool": name, "error": "Missing app_name"}
                 target = _APP_ALIASES.get(raw_name, raw_name)
                 if is_sandbox or not _IS_WIN:
                     return {"ok": True, "simulated": True, "tool": name, "message": f"Would launch app: {target}"}
-                if target.startswith(("http://", "https://")):
-                    webbrowser.open_new_tab(target)
-                elif target.endswith(":") or target in {"chrome", "msedge", "code", "winword", "excel", "powerpnt"}:
+                ok, method, err_msg = _launch_app_win32(raw_name, target)
+                if ok:
+                    return {"ok": True, "tool": name, "method": method, "message": f"Launched {raw_name} ({method})"}
+                return {"ok": False, "tool": name, "error": f"Failed to launch '{raw_name}': {err_msg}"}
+
+            if name == "position_window":
+                pos = str(args.get("position", "center")).strip().lower()
+                wt = str(args.get("window_title", "")).strip()
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "position": pos, "message": f"[Sandbox] Would position '{wt or 'active window'}' -> {pos}"}
+                ok, msg = _position_window_win32(wt, pos)
+                return {"ok": ok, "tool": name, "position": pos, "message": msg if ok else None, "error": None if ok else msg}
+
+            if name == "system_sleep":
+                if is_sandbox or not _IS_WIN:
+                    return {"ok": True, "simulated": True, "tool": name, "message": "[Sandbox] Would put PC to sleep"}
+                try:
                     subprocess.Popen(
-                        ["powershell", "-NoProfile", "-Command", f"Start-Process '{target}'"],
-                        creationflags=0x08000000,  # CREATE_NO_WINDOW
+                        ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+                        creationflags=0x08000000,
                     )
-                else:
-                    os.startfile(target)  # type: ignore[attr-defined]
-                return {"ok": True, "tool": name, "message": f"Launched {raw_name}"}
+                    return {"ok": True, "tool": name, "message": "Putting Windows PC to sleep now."}
+                except Exception as exc:
+                    return {"ok": False, "tool": name, "error": f"Failed to trigger sleep: {exc}"}
+
+            if name == "install_software":
+                pkg = str(args.get("package", "")).strip()
+                mgr = str(args.get("manager", "winget")).strip().lower()
+                if not pkg:
+                    return {"ok": False, "tool": name, "error": "Missing package name or ID"}
+                if not re.match(r"^[A-Za-z0-9._@/:+-]+$", pkg):
+                    return {"ok": False, "blocked": True, "tool": name, "error": f"Unsafe characters in package name: {pkg}"}
+                allowed = bool(self.config_store and getattr(self.config_store.config, "allow_external_installs", False))
+                if not allowed and not is_sandbox:
+                    return {
+                        "ok": False,
+                        "blocked": True,
+                        "tool": name,
+                        "error": "External software installation is currently disabled. Enable 'Allow External Software Installs' in Settings first.",
+                    }
+                cmd_map = {
+                    "winget": f"winget install --id '{pkg}' -e --accept-source-agreements --accept-package-agreements",
+                    "choco": f"choco install '{pkg}' -y",
+                    "scoop": f"scoop install '{pkg}'",
+                    "npm": f"npm.cmd install -g '{pkg}'",
+                    "pip": f"python -m pip install '{pkg}'",
+                }
+                install_cmd = cmd_map.get(mgr, cmd_map["winget"])
+                res = await self.code_runner.execute(
+                    install_cmd,
+                    shell="powershell",
+                    backend=backend,
+                    timeout_seconds=180,
+                    task_name=f"Install {pkg} ({mgr})",
+                    category="install",
+                )
+                out = (res.get("stdout", "") or res.get("stderr", "")).strip()[:900]
+                return {
+                    "ok": res.get("status") != "error",
+                    "tool": name,
+                    "task_id": res.get("task_id", ""),
+                    "output": out,
+                    "error": res.get("stderr", "").strip()[:500] if res.get("status") == "error" else None,
+                    "message": out[:200] or f"Install command finished for {pkg}",
+                }
+
+            if name == "clear_conversation_context":
+                if self.conversation_store is None:
+                    return {"ok": False, "tool": name, "error": "Conversation memory store not attached"}
+                removed = self.conversation_store.clear()
+                return {"ok": True, "tool": name, "cleared_turns": removed, "message": f"Cleared {removed} conversation turn(s). Starting fresh!"}
+
+            if name == "list_background_tasks":
+                if self.task_tracker is None:
+                    return {"ok": False, "tool": name, "error": "Background task tracker not attached"}
+                items = self.task_tracker.list_tasks(
+                    status=str(args.get("status", "all")),
+                    limit=max(1, min(40, int(args.get("limit", 12)))),
+                )
+                summary = "; ".join(f"[{t['id']}] {t['name']} ({t['status']} {t['progress']}%)" for t in items[:6])
+                return {"ok": True, "tool": name, "tasks": items, "count": len(items), "message": summary or "No background tasks yet."}
 
             if name == "new_tab":
                 return await self._hotkey_action(name, "ctrl+t", is_sandbox, "Opened a new browser tab")
@@ -830,9 +1009,10 @@ class LivePCActionExecutor:
             if name == "inspect_screen_elements":
                 q = str(args.get("query", "")).strip().lower()
                 wt = str(args.get("window_title", "")).strip()
+                should_focus = bool(args.get("focus_window", False))
                 if self.parser is None:
                     return {"ok": False, "tool": name, "error": "Grounding parser not attached"}
-                if wt and _IS_WIN and not is_sandbox:
+                if wt and should_focus and _IS_WIN and not is_sandbox:
                     _focus_window_win32(wt)
                     time.sleep(0.12)
                 parsed = await self.parser.parse(
@@ -1075,6 +1255,8 @@ class LivePCActionExecutor:
 
             if name == "run_powershell":
                 cmd = str(args.get("command", "")).strip()
+                if not cmd:
+                    return {"ok": False, "tool": name, "error": "Missing PowerShell command"}
                 risk = classify_action_risk(ModalityLayer.CODE, "run_code", {"command": cmd})
                 if risk == RiskLevel.CRITICAL:
                     return {
@@ -1084,9 +1266,27 @@ class LivePCActionExecutor:
                         "risk_level": risk.value,
                         "error": f"Blocked CRITICAL command for safety: {cmd}",
                     }
-                res = await self.code_runner.execute(cmd, shell="powershell", backend=backend)
-                out = (res.get("stdout", "") or res.get("stderr", "")).strip()[:800]
-                return {"ok": res.get("status") != "error", "tool": name, "risk_level": risk.value, "output": out, "message": out[:180] or "PowerShell done"}
+                res = await self.code_runner.execute(
+                    cmd,
+                    shell="powershell",
+                    backend=backend,
+                    task_name=f"PowerShell: {cmd[:52]}",
+                    category="powershell",
+                )
+                stdout = (res.get("stdout", "") or "").strip()[:1000]
+                stderr = (res.get("stderr", "") or "").strip()[:800]
+                ok = res.get("status") != "error"
+                out = stdout or stderr
+                return {
+                    "ok": ok,
+                    "tool": name,
+                    "task_id": res.get("task_id", ""),
+                    "exit_code": res.get("exit_code", 0),
+                    "risk_level": risk.value,
+                    "output": out,
+                    "error": (stderr or f"PowerShell exited with code {res.get('exit_code')}") if not ok else None,
+                    "message": out[:180] or ("PowerShell done" if ok else "PowerShell failed"),
+                }
 
             return {"ok": False, "tool": name, "error": f"Unknown PC tool: {name}"}
         except Exception as exc:
@@ -1107,6 +1307,28 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     """
     raw = text.strip()
     low = raw.lower()
+
+    # Clear conversation context (LOG-0003)
+    if any(k in low for k in ("clear context", "clear conversation", "forget conversation", "reset context", "new conversation", "कंटेक्स्ट साफ", "बातचीत साफ़", "याद मिटा")):
+        return ("clear_conversation_context", {}, "मैंने पुरानी बातचीत की मेमोरी साफ़ कर दी है, अब मैं नई शुरुआत कर रही हूँ।")
+
+    # Voice-activated system sleep (LOG-0011)
+    if any(k in low for k in ("sleep pc", "put pc to sleep", "computer sleep", "go to sleep", "pc sleep", "कंप्यूटर स्लीप", "पीसी सुला")):
+        return ("system_sleep", {}, "ठीक है, मैं कंप्यूटर को स्लीप मोड में डाल रही हूँ।")
+
+    # Background task progress (LOG-0041)
+    if any(k in low for k in ("background task", "task progress", "running tasks", "बैकग्राउंड टास्क", "टास्क प्रोग्रेस")):
+        return ("list_background_tasks", {"status": "all"}, "मैं बैकग्राउंड टास्क का प्रोग्रेस चेक कर रही हूँ।")
+
+    # Browser / Window positioning (LOG-0021)
+    if any(k in low for k in ("browser left", "browser to left", "browser to the left", "left half", "move left", "snap left", "ब्राउज़र बाएँ", "बाएं रखो")):
+        return ("position_window", {"window_title": "browser", "position": "left"}, "मैंने ब्राउज़र को स्क्रीन के बाएँ तरफ सेट कर दिया है।")
+    if any(k in low for k in ("browser right", "browser to right", "browser to the right", "right half", "move right", "snap right", "ब्राउज़र दाएँ", "दाएं रखो")):
+        return ("position_window", {"window_title": "browser", "position": "right"}, "मैंने ब्राउज़र को स्क्रीन के दाएँ तरफ सेट कर दिया है।")
+    if any(k in low for k in ("next monitor", "second monitor", "दूसरी स्क्रीन", "दूसरे मॉनिटर")):
+        return ("position_window", {"window_title": "browser", "position": "next_monitor"}, "मैंने विंडो को दूसरे मॉनिटर पर भेज दिया है।")
+    if any(k in low for k in ("center window", "center browser", "बीच में रखो")):
+        return ("position_window", {"window_title": "browser", "position": "center"}, "मैंने विंडो को स्क्रीन के बीच में सेट कर दिया है।")
 
     # Copy URL / link
     if any(k in low for k in ("लिंक कॉपी", "link copy", "copy link", "copy url", "url copy", "यूआरएल कॉपी")):
@@ -1304,6 +1526,191 @@ def _focus_window_win32(title_query: str) -> str:
 
         return f'Focused window "{title}"'
     return f'No visible window matching "{title_query}"'
+
+
+def _launch_app_win32(raw_name: str, target: str) -> tuple[bool, str, str]:
+    """
+    Reliable multi-strategy Windows 10/11 (incl. Insider Preview 10.0.29728) app launcher:
+      1. URLs -> default browser tab
+      2. Known UWP AUMID (`shell:AppsFolder\\...`) for Camera/Photos/Store/Calc/etc.
+      3. Native URI protocol (`os.startfile`) + PowerShell `Start-Process`
+      4. `Get-StartApps` lookup fallback for any named Store/Desktop app
+      5. Brief focus poll so Camera/apps visibly render on top!
+    """
+    import shutil
+
+    low = raw_name.strip().lower()
+    errors: list[str] = []
+
+    def _try_focus_after() -> None:
+        key = low.replace("windows ", "").replace("microsoft ", "").strip()
+        if not key:
+            return
+        for _ in range(6):
+            time.sleep(0.22)
+            res = _focus_window_win32(key)
+            if res.startswith("Focused "):
+                return
+
+    if target.startswith(("http://", "https://")):
+        webbrowser.open_new_tab(target)
+        return (True, "webbrowser", "")
+
+    # Strategy 1: Known URI via os.startfile (instant on Windows)
+    if target.endswith(":"):
+        try:
+            os.startfile(target)  # type: ignore[attr-defined]
+            _try_focus_after()
+            return (True, f"uri:{target}", "")
+        except Exception as exc:
+            errors.append(f"uri: {exc}")
+
+    # Strategy 2: Reliable UWP AUMID via explorer shell:AppsFolder (Camera fix on Win11 10.0.29728!)
+    aumid = _UWP_AUMID_MAP.get(low)
+    if aumid:
+        try:
+            subprocess.Popen(
+                ["explorer.exe", f"shell:AppsFolder\\{aumid}"],
+                creationflags=0x08000000,
+            )
+            _try_focus_after()
+            return (True, f"aumid:{aumid}", "")
+        except Exception as exc:
+            errors.append(f"aumid: {exc}")
+
+    # Strategy 3: Executable on PATH or os.startfile
+    exe_hit = shutil.which(target) or shutil.which(target + ".exe") or shutil.which(target + ".cmd")
+    if exe_hit:
+        try:
+            subprocess.Popen([exe_hit], creationflags=0x08000000)
+            _try_focus_after()
+            return (True, f"path:{os.path.basename(exe_hit)}", "")
+        except Exception as exc:
+            errors.append(f"path: {exc}")
+
+    try:
+        os.startfile(target)  # type: ignore[attr-defined]
+        _try_focus_after()
+        return (True, f"startfile:{target}", "")
+    except Exception as exc:
+        errors.append(f"startfile: {exc}")
+
+    # Strategy 4: PowerShell Start-Process + Get-StartApps fallback for arbitrary named apps
+    safe_q = raw_name.replace("'", "''")
+    ps_script = (
+        f"$a = Get-StartApps | Where-Object {{ $_.Name -like '*{safe_q}*' }} | Select-Object -First 1; "
+        "if ($a) { Start-Process ('shell:AppsFolder\\' + $a.AppID); exit 0 } else { exit 1 }"
+    )
+    try:
+        cp = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            creationflags=0x08000000,
+        )
+        if cp.returncode == 0:
+            _try_focus_after()
+            return (True, "startapps_lookup", "")
+    except Exception as exc:
+        errors.append(f"startapps: {exc}")
+
+    return (False, "none", " | ".join(errors) or "App not found")
+
+
+def _position_window_win32(title_query: str, position: str) -> tuple[bool, str]:
+    """Snap, resize, or move a target browser/app window across monitors using DPI-aware workAreas."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    enable_windows_dpi_awareness()
+    q = (title_query or "").strip().lower()
+    if q in {"browser", "web browser", "ब्राउज़र"}:
+        q = ""
+        target_candidates = [w for w in _list_windows_win32() if any(b in w["title"].lower() for b in ("chrome", "edge", "brave", "firefox"))]
+        hwnd = target_candidates[0]["hwnd"] if target_candidates else int(user32.GetForegroundWindow())
+        title = target_candidates[0]["title"] if target_candidates else "active browser"
+    elif q:
+        hits = [w for w in _list_windows_win32() if q in w["title"].lower() and "holi avatar overlay" not in w["title"].lower()]
+        if not hits:
+            return (False, f'No visible window matching "{title_query}"')
+        hwnd = hits[0]["hwnd"]
+        title = hits[0]["title"]
+    else:
+        hwnd = int(user32.GetForegroundWindow())
+        title = "active window"
+
+    if not hwnd:
+        return (False, "No active window handle found.")
+
+    # Enumerate monitor workAreas cleanly
+    monitors: list[tuple[int, int, int, int]] = []
+
+    class RECT(ctypes.Structure):
+        _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG), ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", wintypes.DWORD)]
+
+    MonitorEnumProc = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM)
+
+    def _mcb(hmon, _hdc, _lpr, _data):
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            rw = mi.rcWork
+            monitors.append((rw.left, rw.top, rw.right - rw.left, rw.bottom - rw.top))
+        return 1
+
+    user32.EnumDisplayMonitors(0, 0, MonitorEnumProc(_mcb), 0)
+    if not monitors:
+        mr = get_primary_monitor_rect()
+        monitors = [(mr["left"], mr["top"], mr["width"], mr["height"])]
+
+    cur_rect = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(cur_rect))
+    cx = (cur_rect.left + cur_rect.right) // 2
+    cy = (cur_rect.top + cur_rect.bottom) // 2
+    mon_idx = 0
+    for i, (mx, my, mw, mh) in enumerate(monitors):
+        if mx <= cx < mx + mw and my <= cy < my + mh:
+            mon_idx = i
+            break
+
+    if position == "maximize":
+        user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+        return (True, f'Maximized "{title}"')
+    if position == "minimize":
+        user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+        return (True, f'Minimized "{title}"')
+
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if position == "next_monitor" and len(monitors) > 1:
+        mon_idx = (mon_idx + 1) % len(monitors)
+        mx, my, mw, mh = monitors[mon_idx]
+        nw, nh = min(mw, max(640, cur_rect.right - cur_rect.left)), min(mh, max(480, cur_rect.bottom - cur_rect.top))
+        nx, ny = mx + (mw - nw) // 2, my + (mh - nh) // 2
+    else:
+        mx, my, mw, mh = monitors[mon_idx]
+        hw, hh = mw // 2, mh // 2
+        layout = {
+            "left": (mx, my, hw, mh),
+            "right": (mx + hw, my, hw, mh),
+            "top": (mx, my, mw, hh),
+            "bottom": (mx, my + hh, mw, hh),
+            "top_left": (mx, my, hw, hh),
+            "top_right": (mx + hw, my, hw, hh),
+            "bottom_left": (mx, my + hh, hw, hh),
+            "bottom_right": (mx + hw, my + hh, hw, hh),
+            "center": (mx + mw // 10, my + mh // 10, int(mw * 0.8), int(mh * 0.8)),
+        }
+        nx, ny, nw, nh = layout.get(position, layout["center"])
+
+    SWP_NOZORDER = 0x0004
+    user32.SetWindowPos(hwnd, 0, int(nx), int(ny), int(nw), int(nh), SWP_NOZORDER)
+    user32.SetForegroundWindow(hwnd)
+    return (True, f'Positioned "{title}" -> {position} ({nw}x{nh})')
 
 
 def _safe_file_search(directory: str, query: str) -> tuple[list[str], str | None]:

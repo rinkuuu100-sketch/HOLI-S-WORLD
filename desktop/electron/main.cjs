@@ -48,7 +48,8 @@ function createOverlayWindow() {
     width: 340,
     height: 420,
     x: Math.max(0, width - 356),
-    y: Math.max(0, height - 436),
+    // Keep 60px clearance above Windows taskbar notification area (LOG-0010)
+    y: Math.max(0, height - 480),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -158,6 +159,16 @@ app.whenReady().then(async () => {
     }
   });
 
+  // Global Mute Hotkey (LOG-0001)
+  globalShortcut.register("CommandOrControl+Shift+M", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("holi:toggle-mute");
+    }
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send("holi:toggle-mute");
+    }
+  });
+
   globalShortcut.register("Alt+Shift+Q", () => {
     fetch(`${BACKEND_URL}/api/safety/kill`, { method: "POST" }).catch(() => {});
     if (mainWindow) {
@@ -210,11 +221,34 @@ app.whenReady().then(async () => {
     }
   });
 
+  // Multi-monitor safe drag clamping (LOG-0007)
   ipcMain.on("holi:move-overlay", (_ev, pos) => {
     if (!overlayWindow || overlayWindow.isDestroyed() || !pos) return;
     if (typeof pos.x === "number" && typeof pos.y === "number" && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
-      overlayWindow.setPosition(Math.round(pos.x), Math.round(pos.y));
+      const bounds = overlayWindow.getBounds();
+      const displays = screen.getAllDisplays();
+      const minX = Math.min(...displays.map((d) => d.workArea.x));
+      const minY = Math.min(...displays.map((d) => d.workArea.y));
+      const maxX = Math.max(...displays.map((d) => d.workArea.x + d.workArea.width)) - 80;
+      const maxY = Math.max(...displays.map((d) => d.workArea.y + d.workArea.height)) - 80;
+      const cx = Math.max(minX - bounds.width + 80, Math.min(maxX, Math.round(pos.x)));
+      const cy = Math.max(minY, Math.min(maxY, Math.round(pos.y)));
+      overlayWindow.setPosition(cx, cy);
     }
+  });
+
+  // Move floating overlay to next monitor cleanly (LOG-0007)
+  ipcMain.on("holi:move-overlay-monitor", () => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    const displays = screen.getAllDisplays();
+    if (displays.length < 2) return;
+    const cur = screen.getDisplayMatching(overlayWindow.getBounds());
+    const idx = Math.max(0, displays.findIndex((d) => d.id === cur.id));
+    const next = displays[(idx + 1) % displays.length];
+    const bounds = overlayWindow.getBounds();
+    const nx = Math.max(next.workArea.x, next.workArea.x + next.workArea.width - bounds.width - 16);
+    const ny = Math.max(next.workArea.y, next.workArea.y + next.workArea.height - bounds.height - 60);
+    overlayWindow.setPosition(nx, ny);
   });
 
   ipcMain.on("holi:resize-overlay", (_ev, sizeMode) => {
@@ -233,7 +267,8 @@ app.whenReady().then(async () => {
           ? { w: 480, h: 560 }
           : { w: 340, h: 420 };
     const nx = Math.max(wa.x, wa.x + wa.width - dims.w - 16);
-    const ny = Math.max(wa.y, wa.y + wa.height - dims.h - 16);
+    // Keep 60px clearance above taskbar notification area (LOG-0010)
+    const ny = Math.max(wa.y, wa.y + wa.height - dims.h - 60);
     overlayWindow.setBounds({ x: nx, y: ny, width: dims.w, height: dims.h }, true);
   });
 

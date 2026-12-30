@@ -14,6 +14,12 @@ contextBridge.exposeInMainWorld("holiOverlay", {
   sendAction: (action) => ipcRenderer.send("holi:overlay-action", action),
   setSize: (sizeMode) => ipcRenderer.send("holi:resize-overlay", sizeMode),
   moveTo: (x, y) => ipcRenderer.send("holi:move-overlay", { x, y }),
+  moveNextMonitor: () => ipcRenderer.send("holi:move-overlay-monitor"),
+  onToggleMute: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on("holi:toggle-mute", handler);
+    return () => ipcRenderer.removeListener("holi:toggle-mute", handler);
+  },
   pickVrm: () => ipcRenderer.invoke("holi:pick-vrm"),
   saveVrm: (name, bytes) => ipcRenderer.invoke("holi:save-vrm", { name, bytes }),
   loadVrm: () => ipcRenderer.invoke("holi:load-vrm"),

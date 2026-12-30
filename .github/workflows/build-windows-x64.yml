@@ -61,32 +61,48 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.7.0
+      - name: Publish GitHub Release v4.8.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.7.0
-          name: "Holi (होली) v4.7.0 — 3D VRM Avatar Engine (@pixiv/three-vrm, ARKit 52 Blendshapes & SpringBone Physics)"
+          tag_name: v4.8.0
+          name: "Holi (होली) v4.8.0 — Master Batch Fix (34 Logged Items: PowerShell/OpenCode, Background Tasks, Quota Auto-Resume, Multi-Monitor, Themes & Camera)"
           body: |
-            ## Holi (होली) v4.7.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.8.0 — Windows 10/11 (64-bit / x64)
 
-            ### New in v4.7.0 (Real-Time 60 fps 3D VRM Avatar Support):
-            - **Bundled Offline `three@0.188` + `@pixiv/three-vrm@3.7` Engine (`holi-vrm-engine.js`, ~200 KB gzipped):** Zero external CDN, zero GPU setup, runs 100% locally inside the floating overlay!
-            - **Supports VRM 0.x & VRM 1.0 + ARKit 52 Blendshapes:** Automatically drives standard vowel visemes (`aa`, `ih`, `ee`, `ou`, `oh`), emotions (`happy`, `surprised`, `angry`, `sad`, `relaxed`, `blinkLeft`/`Right`), and full **ARKit 52 blendshapes** (`jawOpen`, `mouthClose`, `mouthFunnel`, `mouthPucker`, `mouthSmile`, `cheekSquint`, `browInnerUp`/`OuterUp`/`Down`, `eyeWide`/`Squint`, `tongueOut`) when present on your `.vrm` model.
-            - **Dynamic Whisper-to-Shout Jaw Bone + `SpringBone` Hair/Cloth Physics:** Real-time physical `jaw`, `head`, `neck`, `spine`, and `chest` articulation coupled with Holi's un-clipped RMS/peak curve and emotion analyzer (`v4.6.2`). Hair strands, ribbons, and clothes sway naturally with every nod, blink, and shout!
-            - **Easy Load & Persist (`Double-click avatar → Studio → Load .vrm…` OR drag-and-drop any `.vrm` file onto the overlay):** Saves automatically inside `%APPDATA%\Holi\holi-avatar.vrm` so your 3D avatar loads every time Holi starts. Click **Use 2D** anytime to switch back to the bundled cartoon portrait!
-            - **3-Point Transparent Lighting + 8-Color Status Rim Light:** Smoothly tints rim light across all 8 operational states (`Blue`, `Green`, `Red`, `Yellow`, `Purple`, `Orange`, `Cyan`, `White`) behind your borderless user-only floating particles.
+            Addresses **all 34 logged items** (`LOG-0001`–`LOG-0025` & `LOG-0037`–`LOG-0045`):
 
-            ### Includes everything from v4.6.2, v4.6.1, v4.6.0 & v4.5.0:
-            - Dynamic volume/emotion adaptive lip-sync (`whisper` → `normal` → `wide shout`).
-            - Automated Issue & Task Log (`Logs` / `लॉग` tab) with auto-capture, voice dictation, and Markdown export.
-            - Fixed Gemini Live `HTTP 400` missing `type='function'` on `tools[23]` / `tools[24]`.
-            - Draggable borderless floating overlay, user-only particle visualizer, and WhatsApp / Windows 11 Insider Preview (`10.0.29728`) UI tracking fixes.
+            ### PowerShell, OpenCode, Background Tasks & Full Log History (`LOG-0037`–`LOG-0045`)
+            - **`LOG-0042`–`0044` / `LOG-0037`:** Rewrote `CodeRunner` with `-NoProfile -NonInteractive -ExecutionPolicy Bypass`, UTF-8 preamble + `PYTHONIOENCODING=utf-8`, enriched Windows `PATH` (`nodejs`, `%APPDATA%\npm`, `.opencode\bin`, `WinGet\Links`, VS Code, OpenCode, scoop, choco), `.cmd` shim normalization for `npm`/`npx`/`opencode`/`yarn`/`pnpm`, `CREATE_NO_WINDOW`, and 60s–300s timeouts.
+            - **`LOG-0041`:** Added persistent `BackgroundTaskTracker` (`background_tasks.json`), `/api/tasks`, Live tool `list_background_tasks`, and a live **Background Tasks Progress** panel in `Logs` (`लॉग`).
+            - **`LOG-0040`:** Added `install_software` tool (`winget`/`choco`/`scoop`/`npm`/`pip`) gated by a Settings toggle (`allow_external_installs`).
+            - **`LOG-0039`:** Enforced clean `Antigravity` pronunciation (`Anti-gravity` / `एंटी-ग्रैविटी`) in Live system prompt and overlay viseme dictionaries.
+            - **`LOG-0038`:** Made `inspect_screen_elements` non-intrusive by default (`focus_window=false`) so background checks never steal focus.
+            - **`LOG-0045`:** Raised issue log capacity to `2,000` entries and added `GET /api/issue-log/history`, `?format=json|markdown`, and a **Full History JSON** export button.
+
+            ### Reliability, Voice, Camera, Windowing & Quota Recovery (`LOG-0001`–`LOG-0025`)
+            - **`LOG-0023`–`0024` / `LOG-0017`:** Expanded app aliases (including `camera` / `windows camera` / `कैमरा`) + `_UWP_AUMID_MAP` (`Microsoft.WindowsCamera_8wekyb3d8bbwe!App`) + multi-strategy Windows launcher with focus verification.
+            - **`LOG-0022`:** Strengthened formant-only audio lip-sync fallback when pure audio arrives without transcript deltas.
+            - **`LOG-0021`:** Added DPI-aware multi-monitor `position_window` Live tool & offline voice commands (`left`, `right`, `maximize`, `minimize`, `center`, `next_monitor`).
+            - **`LOG-0018`–`0020`:** Persistent `GeminiRateLimiter` (`gemini_quota.json`), live RPM/RPD quota badge, configurable limits in Settings, and **auto-resume/reconnect** countdown that keeps the mic armed.
+            - **`LOG-0016` / `LOG-0003`:** Persistent `ConversationMemoryStore` (`conversation_history.json`) injected on Live session start + `clear_conversation_context` tool.
+            - **`LOG-0015` / `LOG-0025`:** Configurable `custom_wake_word_phrase` alongside existing Speaker ID enrollment.
+            - **`LOG-0014`:** GPU compositing layer hints + `requestAnimationFrame`-coalesced `ResizeObserver` callbacks in overlay.
+            - **`LOG-0013`:** Automatic offline detection pill & graceful fallback to local Quick Voice / direct command parser.
+            - **`LOG-0012` / `LOG-0004`:** Dual-audio echo-ducking suppression & raised barge-in threshold during playback; soft `Math.tanh` anti-clipping limiter in PCM capture worklet & fallback downsampler.
+            - **`LOG-0011`:** Added `system_sleep` Live tool & voice shortcut (safe suspend, never shutdown).
+            - **`LOG-0010`:** Reserved `60px` taskbar notification clearance for overlay placement.
+            - **`LOG-0009`:** Added `GET /api/updates/check` and a **Check Updates** button in Settings.
+            - **`LOG-0008`:** Retry loop (`4×15ms`) for Win32 clipboard reads/writes + `/api/clipboard`.
+            - **`LOG-0007`:** Cross-display overlay clamping & **Next Monitor ↗** button in overlay Studio panel.
+            - **`LOG-0006` / `LOG-0002`:** `color-scheme: dark` anti-flicker & flex-aligned toast icons across overlay and main UI.
+            - **`LOG-0005`:** Added **Sunset**, **Emerald**, and **Midnight** Liquid Glass skins (7 total).
+            - **`LOG-0001`:** Global mute hotkey (`CommandOrControl+Shift+M`) synced across main window and overlay.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.7.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.7.0-x64.exe** — Portable Standalone
+            - **Holi-4.8.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.8.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.7.0-x64.exe
-            desktop/release/Holi-Portable-4.7.0-x64.exe
+            desktop/release/Holi-4.8.0-x64.exe
+            desktop/release/Holi-Portable-4.8.0-x64.exe
           draft: false
           prerelease: false
