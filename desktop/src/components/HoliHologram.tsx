@@ -269,41 +269,29 @@ export function HoliHologram({
 
       ctx.clearRect(0, 0, dim, dim);
 
-      // 1. Subtle outer expanding acoustic pulse rings when speaking / active
-      if (m.id !== "stopped") {
-        const ringCount = micActiveRef.current || m.id === "acting" || m.id === "vision" ? 3 : 2;
-        for (let r = 0; r < ringCount; r++) {
-          const t = (phase * 0.34 + r / ringCount) % 1;
-          const rad = outerR * (0.68 + t * (0.28 + smoothLevel * 0.08));
-          const alpha = (1 - t) * (0.14 + smoothLevel * 0.32);
-          ctx.beginPath();
-          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(${Math.round(curRgb[r % 3][0])}, ${Math.round(curRgb[r % 3][1])}, ${Math.round(curRgb[r % 3][2])}, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = 1.5 + smoothLevel * 1.5;
-          ctx.stroke();
-        }
-      }
-
-      // 2. Clip inside crisp circular glass lens
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, outerR * 0.92, 0, Math.PI * 2);
-      ctx.clip();
-
-      // Base translucent glass fill
-      ctx.fillStyle = isDark ? "rgba(15, 21, 32, 0.88)" : "rgba(255, 255, 255, 0.92)";
+      // 1. Soft borderless radial aura fading smoothly to 0 alpha (no circular border or hard disc edge)
+      const aura = ctx.createRadialGradient(cx, cy, outerR * 0.04, cx, cy, outerR * 1.02);
+      const [ar0, ag0, ab0] = curRgb[0].map(Math.round);
+      const [ar1, ag1, ab1] = curRgb[1].map(Math.round);
+      const auraAlpha = m.id === "stopped" ? 0.14 : Math.min(0.42, 0.18 + smoothLevel * 0.24);
+      aura.addColorStop(0, `rgba(${ar0}, ${ag0}, ${ab0}, ${auraAlpha.toFixed(3)})`);
+      aura.addColorStop(0.42, `rgba(${ar1}, ${ag1}, ${ab1}, ${(auraAlpha * 0.42).toFixed(3)})`);
+      aura.addColorStop(0.76, `rgba(${ar1}, ${ag1}, ${ab1}, ${(auraAlpha * 0.08).toFixed(3)})`);
+      aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = aura;
       ctx.fillRect(0, 0, dim, dim);
 
       // Blend mode for authentic mineral-pigment silk overlaps
+      ctx.save();
       ctx.globalCompositeOperation = isDark ? "screen" : "multiply";
 
       const freq = freqRef?.current;
       const pts = 96;
 
-      // 3. Draw 3 sculptural organic harmonic fluid ribbons
+      // 2. Draw 3 sculptural organic harmonic fluid ribbons (borderless, no clipping circle)
       for (let i = 0; i < 3; i++) {
         const [cr, cg, cb] = curRgb[i].map(Math.round);
-        const baseR = outerR * (0.56 - i * 0.045);
+        const baseR = outerR * (0.48 - i * 0.05);
         const ribbonPhase = phase * (1 + i * 0.28) + i * 2.1;
 
         ctx.beginPath();
@@ -311,12 +299,12 @@ export function HoliHologram({
           const theta = (p / pts) * Math.PI * 2;
           let binBoost = 0;
           if (freq && freq.length > 0) {
-            const binIdx = Math.floor(((p + i * 16) % pts) / pts * (freq.length - 1));
-            binBoost = freq[binIdx] * outerR * 0.28;
+            const binIdx = Math.floor((((p + i * 16) % pts) / pts) * (freq.length - 1));
+            binBoost = freq[binIdx] * outerR * 0.22;
           }
-          const harmonic1 = Math.sin(theta * (3 + i) + ribbonPhase) * (8 + energy * 24);
-          const harmonic2 = Math.cos(theta * (2 + i) - ribbonPhase * 1.25) * (6 + energy * 16);
-          const r = baseR + harmonic1 + harmonic2 + binBoost;
+          const harmonic1 = Math.sin(theta * (3 + i) + ribbonPhase) * (7 + energy * 20);
+          const harmonic2 = Math.cos(theta * (2 + i) - ribbonPhase * 1.25) * (5 + energy * 14);
+          const r = Math.min(outerR * 0.90, baseR + harmonic1 + harmonic2 + binBoost);
           const x = cx + Math.cos(theta) * r;
           const y = cy + Math.sin(theta) * r;
           if (p === 0) ctx.moveTo(x, y);
@@ -330,67 +318,106 @@ export function HoliHologram({
           cx + baseR * Math.cos(ribbonPhase * 0.5),
           cy + baseR * Math.sin(ribbonPhase * 0.5)
         );
-        grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${isDark ? 0.62 : 0.58})`);
-        grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${isDark ? 0.34 : 0.32})`);
-        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.08)`);
+        grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${isDark ? 0.58 : 0.46})`);
+        grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${isDark ? 0.30 : 0.24})`);
+        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.02)`);
         ctx.fillStyle = grad;
         ctx.fill();
       }
+      ctx.restore();
 
-      // 4. Crisp live horizontal silk soundwaves sweeping across the orb
+      // 3. Delicate tilted elliptical orbital filaments + luminous sparks (no outer circular border)
+      if (m.id !== "stopped") {
+        const orbitConfigs = [
+          { rx: outerR * 0.80, ry: outerR * 0.30, tilt: -0.34, speed: 0.95, col: 0 },
+          { rx: outerR * 0.74, ry: outerR * 0.28, tilt: 0.52, speed: -0.78, col: 1 },
+          { rx: outerR * 0.66, ry: outerR * 0.24, tilt: 1.24, speed: 1.15, col: 2 },
+        ];
+        orbitConfigs.forEach((orb, idx) => {
+          const [cr, cg, cb] = curRgb[orb.col].map(Math.round);
+          const headAngle = phase * orb.speed + idx * 2.09;
+          const span = Math.PI * 1.15;
+          const steps = 40;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(orb.tilt + Math.sin(phase * 0.22 + idx) * 0.08);
+          for (let s = 0; s < steps; s++) {
+            const t0 = s / steps;
+            const t1 = (s + 1) / steps;
+            const a0 = headAngle - span * (1 - t0);
+            const a1 = headAngle - span * (1 - t1);
+            const fade = Math.pow(t1, 1.8) * (0.28 + smoothLevel * 0.52);
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a0) * orb.rx, Math.sin(a0) * orb.ry);
+            ctx.lineTo(Math.cos(a1) * orb.rx, Math.sin(a1) * orb.ry);
+            ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${fade.toFixed(3)})`;
+            ctx.lineWidth = 0.8 + t1 * (1.2 + smoothLevel * 1.1);
+            ctx.stroke();
+          }
+          // Glowing orbiting spark
+          const sx = Math.cos(headAngle) * orb.rx;
+          const sy = Math.sin(headAngle) * orb.ry;
+          const spR = 3.2 + smoothLevel * 3.0;
+          const spGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, spR * 2.2);
+          spGrad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+          spGrad.addColorStop(0.4, `rgba(${cr}, ${cg}, ${cb}, 0.72)`);
+          spGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+          ctx.fillStyle = spGrad;
+          ctx.beginPath();
+          ctx.arc(sx, sy, spR * 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+      }
+
+      // 4. Crisp live horizontal silk soundwaves tapering cleanly to 0 alpha at edges
       ctx.globalCompositeOperation = "source-over";
       for (let w = 0; w < 3; w++) {
         const [cr, cg, cb] = curRgb[w].map(Math.round);
-        const waveAmp = (5 + energy * 28) * (1 - w * 0.2);
-        const waveFreq = 0.032 + w * 0.011;
+        const waveAmp = (4 + energy * 24) * (1 - w * 0.22);
+        const waveFreq = 0.034 + w * 0.011;
         const speedMult = 1.6 + w * 0.45;
+        const spanR = outerR * 0.88;
         ctx.beginPath();
-        for (let x = cx - outerR * 0.92; x <= cx + outerR * 0.92; x += 3) {
-          const normX = (x - cx) / (outerR * 0.92);
-          const envelope = Math.cos(normX * Math.PI * 0.5) ** 1.6;
+        for (let x = cx - spanR; x <= cx + spanR; x += 3) {
+          const normX = (x - cx) / spanR;
+          const envelope = Math.max(0, Math.cos(normX * Math.PI * 0.5)) ** 1.85;
           let freqWave = 0;
           if (freq && freq.length > 0) {
             const idx = Math.min(freq.length - 1, Math.floor(Math.abs(normX) * (freq.length - 1)));
-            freqWave = freq[idx] * 26 * envelope;
+            freqWave = freq[idx] * 24 * envelope;
           }
           const y =
             cy +
             (Math.sin(x * waveFreq + phase * speedMult + w * 1.4) * waveAmp +
               Math.sin(x * waveFreq * 2.1 - phase * 1.9 + w) * (freqWave * 0.55)) *
               envelope;
-          if (x === cx - outerR * 0.92) ctx.moveTo(x, y);
+          if (x === cx - spanR) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = isDark
-          ? `rgba(255, 255, 255, ${(0.35 + smoothLevel * 0.45 - w * 0.08).toFixed(3)})`
-          : `rgba(${cr}, ${cg}, ${cb}, ${(0.45 + smoothLevel * 0.4 - w * 0.1).toFixed(3)})`;
-        ctx.lineWidth = w === 0 ? 1.9 + smoothLevel * 1.4 : 1.1;
+        const waveGrad = ctx.createLinearGradient(cx - spanR, cy, cx + spanR, cy);
+        const midAlpha = isDark ? 0.42 + smoothLevel * 0.42 - w * 0.09 : 0.50 + smoothLevel * 0.36 - w * 0.1;
+        const strokeRgb = isDark ? "255, 255, 255" : `${cr}, ${cg}, ${cb}`;
+        waveGrad.addColorStop(0, `rgba(${strokeRgb}, 0)`);
+        waveGrad.addColorStop(0.24, `rgba(${strokeRgb}, ${(midAlpha * 0.65).toFixed(3)})`);
+        waveGrad.addColorStop(0.5, `rgba(${strokeRgb}, ${Math.min(1, midAlpha).toFixed(3)})`);
+        waveGrad.addColorStop(0.76, `rgba(${strokeRgb}, ${(midAlpha * 0.65).toFixed(3)})`);
+        waveGrad.addColorStop(1, `rgba(${strokeRgb}, 0)`);
+        ctx.strokeStyle = waveGrad;
+        ctx.lineWidth = w === 0 ? 1.9 + smoothLevel * 1.3 : 1.05;
         ctx.stroke();
       }
 
-      // 5. Specular glass rim sheen
-      const sheen = ctx.createRadialGradient(
-        cx - outerR * 0.34,
-        cy - outerR * 0.36,
-        outerR * 0.05,
-        cx,
-        cy,
-        outerR * 0.95
-      );
-      sheen.addColorStop(0, isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.65)");
-      sheen.addColorStop(0.45, "rgba(255,255,255,0)");
-      sheen.addColorStop(1, isDark ? "rgba(0,0,0,0.22)" : "rgba(20,21,24,0.05)");
-      ctx.fillStyle = sheen;
-      ctx.fillRect(0, 0, dim, dim);
-
-      ctx.restore();
-
-      // 6. Crisp outer glass border ring
+      // 5. Luminous inner core highlight (borderless)
+      const coreR = outerR * (0.20 + smoothLevel * 0.08);
+      const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 2.1);
+      coreGrad.addColorStop(0, isDark ? "rgba(255,255,255,0.68)" : "rgba(255,255,255,0.78)");
+      coreGrad.addColorStop(0.45, `rgba(${ar0}, ${ag0}, ${ab0}, ${(0.22 + smoothLevel * 0.25).toFixed(3)})`);
+      coreGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = coreGrad;
       ctx.beginPath();
-      ctx.arc(cx, cy, outerR * 0.92, 0, Math.PI * 2);
-      ctx.strokeStyle = m.ringColor;
-      ctx.lineWidth = 1.4 + smoothLevel * 1.4;
-      ctx.stroke();
+      ctx.arc(cx, cy, coreR * 2.1, 0, Math.PI * 2);
+      ctx.fill();
 
       rafId = requestAnimationFrame(render);
     };
@@ -408,11 +435,6 @@ export function HoliHologram({
         className="group relative flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/60 focus-visible:ring-offset-4"
         style={{ width: `${dim}px`, height: `${dim}px` }}
       >
-        {/* Ambient radial shadow hugging the orb */}
-        <div
-          className="pointer-events-none absolute inset-6 rounded-full blur-2xl transition-all duration-500"
-          style={{ background: meta.glow }}
-        />
         <canvas
           ref={canvasRef}
           style={{ width: `${dim}px`, height: `${dim}px` }}

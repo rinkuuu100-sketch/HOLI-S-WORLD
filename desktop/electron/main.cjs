@@ -354,18 +354,18 @@ app.whenReady().then(async () => {
     const scalePct = Math.max(60, Math.min(180, Number(cfg.scalePct) || (
       sizeMode === "sm" ? 70 : sizeMode === "lg" ? 135 : 100
     )));
-    const avatarPx = Math.round(196 * (scalePct / 100));
+    const orbitPx = Math.round(196 * (scalePct / 100));
     const dockOpen = Boolean(cfg.dockOpen);
     const studioOpen = Boolean(cfg.studioOpen);
     const captionOpen = Boolean(cfg.captionOpen);
 
-    // Tight footprint hugging the avatar (no wasted 2.5x empty radius!)
+    // Tight footprint hugging the borderless holographic orbit (no wasted empty margin!)
     const padX = 24;
     const padY = 24;
-    const extraW = studioOpen ? Math.max(0, 286 - (avatarPx + padX)) : (dockOpen ? Math.max(0, 260 - (avatarPx + padX)) : 0);
+    const extraW = studioOpen ? Math.max(0, 286 - (orbitPx + padX)) : (dockOpen ? Math.max(0, 260 - (orbitPx + padX)) : 0);
     const extraH = (studioOpen ? 290 : dockOpen ? 78 : 0) + (captionOpen ? 58 : 0);
-    const w = Math.min(wa.width - 16, avatarPx + padX + extraW);
-    const h = Math.min(wa.height - 68, avatarPx + padY + extraH);
+    const w = Math.min(wa.width - 16, orbitPx + padX + extraW);
+    const h = Math.min(wa.height - 68, orbitPx + padY + extraH);
 
     // Keep current center-right anchor stable without jumping off-screen
     const nx = Math.max(wa.x + 8, Math.min(wa.x + wa.width - w - 12, bounds.x + bounds.width - w));

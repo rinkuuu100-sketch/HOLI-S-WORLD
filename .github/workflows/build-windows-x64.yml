@@ -61,38 +61,35 @@ jobs:
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.10.0
+      - name: Publish GitHub Release v4.11.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.10.0
-          name: "Holi (होली) v4.10.0 — Avatar Scaling/Auto-Pos, Log Split, Black-Square Fix & New Shader (LOG-0048..0050)"
+          tag_name: v4.11.0
+          name: "Holi (होली) v4.11.0 — Borderless Holographic Orbit Overlay (Face Avatar Removed)"
           body: |
-            ## Holi (होली) v4.10.0 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.11.0 — Windows 10/11 (64-bit / x64)
 
-            ### New & Fixed in v4.10.0:
-            - **Avatar Scaling & Contextual Auto-Repositioning (`LOG-0048`):**
-              - Added continuous **Scale Slider (`60%–180%`)** alongside `SM` (`70%`), `MD` (`100%`), `LG` (`135%`), and `Full` presets inside Studio.
-              - Added smooth animated **Auto-Pos (`ON/OFF`)** so Holi gently shifts position during live conversations: bottom-right when idle, mid-right eye level while listening, slightly inward while speaking, upper-right perch while processing/thinking/analyzing, and lower-mid alert spot on warnings/errors.
-              - Manual drag pauses auto-repositioning temporarily (30s) so she never fights where you place her.
-            - **Resolved vs Pending Log Separation (`LOG-0049`):**
-              - Split `Logs` (`लॉग`) into dedicated **Pending (`लंबित`: open/reviewing)**, **Resolved (`सुलझे हुए`: resolved/dismissed)**, and **All (`सभी`)** pill tabs with exact live counters.
-              - Context-aware status sub-filters, section-aware Markdown export, and one-click **Reopen** button (`RotateCcw`) on resolved/dismissed items.
-            - **Black-Square Glitch Elimination (`LOG-0050`):**
-              - Removed Windows 11 DWM transparent-HWND compositor glitch triggers (`mask-image`, `will-change`, `backface-visibility`, `translateZ(0)`, `filter: blur`, and `backdrop-filter: blur`) from the floating overlay.
-              - Configured `roundedCorners: false`, `thickFrame: false`, `hasShadow: false`, explicit `setBackgroundColor("#00000000")`, WebGL `premultipliedAlpha: true`, and explicit alpha-buffer clearing on init, resize, and each frame.
-            - **Tight Footprint & Dynamic Click-Through (fixes 2.5× oversized radius):**
-              - Shrunk the default floating overlay window tightly from `340×420` down to **`220×220`** hugging the `196px` avatar (expanding only when live captions, control dock, or Studio panel are open).
-              - Added real-time pointer hit-testing (`setIgnoreMouseEvents(true, { forward: true })`) so transparent margins/corners pass clicks cleanly straight through to underlying Windows apps.
-            - **Updated Avatar Shader & Teeth Texture (`remix-untitled.zip`):**
-              - Bundled new offline `holi-open-mouth-data.js` (`holi_open_mouth.png`, real enamel teeth texture bound to `uTexOpen`).
-              - Upgraded the WebGL fragment shader with `applyMovingEyelid` (2.5D sweeping upper eyelids + curved eyelashes), continuous 3D oral cavity, glossy rising 3D tongue (`uTongueLift`), and micro-expression uniforms (`uCheekTuck`, `uFaceAsym`, `uMouthSpecial`, `uCheekJaw`, `uUpperFace`, `uEyeExtra`, `uMicroFx`).
-              - Note: `holi_clean_happy.png` in the zip was byte-identical (SHA-256 matched) to the existing base portrait. `holi_viseme_atlas.png` (5×4 mouth sheet) is preserved for an optional future atlas-crossfade mode.
+            ### What Changed in v4.11.0:
+            - **Replaced Face Avatar Overlay with Borderless Holographic Orbit Overlay (`overlay.html`):**
+              - Completely removed the face avatar portrait, WebGL 2D facial rig, teeth texture script, and 3D VRM engine from the floating desktop overlay (much lighter, faster startup, zero CORS/WebGL issues).
+              - Replaced with a pure **audio-reactive Holographic Orbit** rendered with smooth fluid ribbons, 3D-tilted elliptical light trails with orbiting sparks, tapered silk soundwaves, and a soft luminous core.
+              - **Zero circular border** — no CSS border, no `box-shadow` ring, no opaque circular glass disc fill, and no outer `ctx.arc` stroke ring.
+              - **Zero Windows 11 DWM black-square triggers** — no `backdrop-filter`, `filter: blur`, `mask-image`, `will-change`, `backface-visibility`, or `translateZ(0)`.
+            - **Removed Circular Border in Main Window Hologram (`HoliHologram.tsx`):**
+              - Removed the hard circular clip, solid lens fill, and crisp outer border ring stroke so the in-app holographic orbit blends seamlessly and borderlessly.
+              - Added soft radial aura fading smoothly to `0` alpha, tapered silk waves, and delicate tilted orbital filaments.
+            - **All Overlay Controls Preserved:**
+              - 8-color operational state system (Blue, Green, Red, Yellow, Purple, Orange, Cyan, White) with smooth interpolation.
+              - Single-click to toggle voice, drag anywhere to reposition across monitors, double-click to reveal/hide bottom dock.
+              - Studio panel: `Small`/`Med`/`Large`/`Full` presets, continuous **Scale slider (`60%–180%`)**, **`Auto-Pos: ON/OFF`**, **`Next Monitor ↗`**, **Visual Layer (`Both` / `Orbit` / `Minimal`)**, and **8-State Test**.
+              - Live captions (`CC`), error toast, tight `220×220` default footprint, and dynamic click-through on transparent margins.
+              - Ambient energy particles react exclusively to user voice input and calm down while Holi speaks.
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.10.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.10.0-x64.exe** — Portable Standalone
+            - **Holi-4.11.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.11.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.10.0-x64.exe
-            desktop/release/Holi-Portable-4.10.0-x64.exe
+            desktop/release/Holi-4.11.0-x64.exe
+            desktop/release/Holi-Portable-4.11.0-x64.exe
           draft: false
           prerelease: false
