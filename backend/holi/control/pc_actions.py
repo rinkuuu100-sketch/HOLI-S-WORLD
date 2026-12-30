@@ -678,6 +678,39 @@ LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "name": "predict_potential_issues",
+        "description": "Run Holi's local proactive issue predictor to forecast quota exhaustion, recurring PowerShell/npm or UIA errors, stalled background tasks, storage rotation, and Windows x64 toolchain issues before they happen.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "include_dismissed": {"type": "boolean", "description": "If true, include previously dismissed advisories."},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "apply_preventive_fix",
+        "description": "Apply a safe, non-destructive preventive action recommended by predict_potential_issues (prune_resolved_logs, clear_finished_tasks, export_log_backup, compact_conversation_memory, or dismiss_prediction).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action_id": {
+                    "type": "string",
+                    "enum": [
+                        "prune_resolved_logs",
+                        "clear_finished_tasks",
+                        "export_log_backup",
+                        "compact_conversation_memory",
+                        "dismiss_prediction",
+                    ],
+                },
+                "prediction_id": {"type": "string", "description": "Optional prediction ID (required when dismissing)."},
+            },
+            "required": ["action_id"],
+        },
+    },
 ]
 
 
@@ -694,6 +727,7 @@ class LivePCActionExecutor:
         conversation_store: Any | None = None,
         task_tracker: Any | None = None,
         config_store: Any | None = None,
+        proactive_guard: Any | None = None,
     ) -> None:
         self.driver = driver
         self.code_runner = code_runner
@@ -703,6 +737,7 @@ class LivePCActionExecutor:
         self.conversation_store = conversation_store
         self.task_tracker = task_tracker
         self.config_store = config_store
+        self.proactive_guard = proactive_guard
         self._last_elements: list[Any] = []
         self._last_clipboard_sim = "https://example.com"
         if _IS_WIN:
@@ -1288,6 +1323,28 @@ class LivePCActionExecutor:
                     "message": out[:180] or ("PowerShell done" if ok else "PowerShell failed"),
                 }
 
+            if name == "predict_potential_issues":
+                if self.proactive_guard is None:
+                    return {"ok": False, "tool": name, "error": "ProactiveGuard engine unavailable."}
+                include_dismissed = bool(args.get("include_dismissed", False))
+                report = self.proactive_guard.analyze(include_dismissed=include_dismissed)
+                top = report.get("predictions", [])[:3]
+                summary = (
+                    f"Health score {report['health_score']}/100 ({report['risk_level']} risk), {report['prediction_count']} advisory(s)."
+                )
+                if top:
+                    summary += " Top: " + "; ".join(p["title"] for p in top)
+                return {"ok": True, "tool": name, "report": report, "message": summary}
+
+            if name == "apply_preventive_fix":
+                if self.proactive_guard is None:
+                    return {"ok": False, "tool": name, "error": "ProactiveGuard engine unavailable."}
+                action_id = str(args.get("action_id", "")).strip()
+                prediction_id = str(args.get("prediction_id", "")).strip()
+                res = self.proactive_guard.apply_prevention(action_id, prediction_id=prediction_id)
+                res["tool"] = name
+                return res
+
             return {"ok": False, "tool": name, "error": f"Unknown PC tool: {name}"}
         except Exception as exc:
             return {"ok": False, "tool": name, "error": str(exc)}
@@ -1307,6 +1364,10 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     """
     raw = text.strip()
     low = raw.lower()
+
+    # Proactive issue prediction / health check (LOG-0046)
+    if any(k in low for k in ("predict issue", "predict issues", "preventive check", "check health", "system health", "समस्या चेक", "हेल्थ चेक", "प्रिवेंटिव चेक")):
+        return ("predict_potential_issues", {}, "मैं सिस्टम की हेल्थ और संभावित समस्याओं की जांच कर रही हूँ।")
 
     # Clear conversation context (LOG-0003)
     if any(k in low for k in ("clear context", "clear conversation", "forget conversation", "reset context", "new conversation", "कंटेक्स्ट साफ", "बातचीत साफ़", "याद मिटा")):

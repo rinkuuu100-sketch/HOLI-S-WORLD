@@ -26,6 +26,7 @@ from holi.core.conversation_store import ConversationMemoryStore
 from holi.core.events import EventBus
 from holi.core.issue_log import IssueTaskLogStore
 from holi.core.llm import UnifiedLLMClient
+from holi.core.proactive_guard import ProactiveGuard
 from holi.core.rate_limiter import GeminiRateLimiter
 from holi.core.task_tracker import BackgroundTaskTracker
 from holi.core.models import ExecutionBackend, MemoryEntry, RouterPolicy
@@ -171,6 +172,14 @@ class HoliAppContext:
             custom_onnx_path=cfg.custom_wake_word_path,
         )
         self.issue_log = IssueTaskLogStore(data_dir=self.config_store.data_dir)
+        self.proactive_guard = ProactiveGuard(
+            data_dir=self.config_store.data_dir,
+            issue_log=self.issue_log,
+            task_tracker=self.task_tracker,
+            rate_limiter=self.rate_limiter,
+            conversation_store=self.conversation_store,
+            config_store=self.config_store,
+        )
         self.pc_executor = LivePCActionExecutor(
             self.driver,
             self.code_runner,
@@ -180,6 +189,7 @@ class HoliAppContext:
             conversation_store=self.conversation_store,
             task_tracker=self.task_tracker,
             config_store=self.config_store,
+            proactive_guard=self.proactive_guard,
         )
         self.live_bridge = LiveVoiceBridge(
             self.pc_executor,
@@ -188,6 +198,7 @@ class HoliAppContext:
             wake_word=self.wake_word,
             rate_limiter=self.rate_limiter,
             conversation_store=self.conversation_store,
+            proactive_guard=self.proactive_guard,
         )
         self.replayer = WorkflowReplayer(self.storage, self.parser, self.driver, self.code_runner, self.browser)
         self.evaluator = OfflineEvaluator(self.storage, self.parser, self.browser)
@@ -802,6 +813,32 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.delete("/api/tasks")
     async def clear_background_tasks() -> dict[str, Any]:
         return {"ok": True, "removed": ctx.task_tracker.clear_finished()}
+
+    # Proactive Issue Prediction & Preventive Guardrails (LOG-0046)
+    @app.get("/api/proactive/predictions")
+    async def get_proactive_predictions(include_dismissed: int = 0) -> dict[str, Any]:
+        return ctx.proactive_guard.analyze(include_dismissed=bool(include_dismissed))
+
+    @app.post("/api/proactive/prevent")
+    async def apply_proactive_prevention(body: dict[str, Any]) -> dict[str, Any]:
+        action_id = str(body.get("action_id", "")).strip()
+        prediction_id = str(body.get("prediction_id", "")).strip()
+        res = ctx.proactive_guard.apply_prevention(action_id, prediction_id=prediction_id)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Preventive action failed"))
+        return res
+
+    @app.post("/api/proactive/dismiss")
+    async def dismiss_proactive_prediction(body: dict[str, Any]) -> dict[str, Any]:
+        prediction_id = str(body.get("prediction_id", "")).strip()
+        res = ctx.proactive_guard.dismiss_prediction(prediction_id)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Missing prediction_id"))
+        return res
+
+    @app.post("/api/proactive/reset-dismissed")
+    async def reset_proactive_dismissed() -> dict[str, Any]:
+        return ctx.proactive_guard.reset_dismissed()
 
     # Gemini API RPM/RPD Quota Tracker (LOG-0018, LOG-0019, LOG-0020)
     @app.get("/api/quota")

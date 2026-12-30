@@ -70,6 +70,7 @@ class HoliConfig(BaseModel):
     gemini_rpm_limit: int = 5
     gemini_rpd_limit: int = 20
     global_mute_hotkey: str = "CommandOrControl+Shift+M"
+    proactive_guard_enabled: bool = True
 
     default_backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
     default_router_policy: RouterPolicy = RouterPolicy.HYBRID

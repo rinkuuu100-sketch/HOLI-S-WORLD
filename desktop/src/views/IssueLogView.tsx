@@ -11,11 +11,14 @@ import {
   MicOff,
   Plus,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Wrench,
+  X,
 } from "lucide-react";
-import { api, type BackgroundTask, type IssueLogEntry, type IssueLogStats } from "../lib/api";
+import { api, type BackgroundTask, type IssueLogEntry, type IssueLogStats, type ProactiveReport } from "../lib/api";
 import type { Lang } from "../lib/i18n";
 
 interface IssueLogViewProps {
@@ -70,6 +73,8 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
   const hi = lang === "hi";
   const [entries, setEntries] = useState<IssueLogEntry[]>([]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const [proactive, setProactive] = useState<ProactiveReport | null>(null);
+  const [busyActionId, setBusyActionId] = useState<string>("");
   const [stats, setStats] = useState<IssueLogStats>({
     total: 0,
     open: 0,
@@ -100,12 +105,14 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [res, taskRes] = await Promise.all([
+      const [res, taskRes, proRes] = await Promise.all([
         api.listIssueLog({ kind: filterKind, status: filterStatus, limit: 2000 }),
         api.listTasks("", 40).catch(() => ({ tasks: [] as BackgroundTask[] })),
+        api.getProactivePredictions(false).catch(() => null),
       ]);
       setEntries(res.entries || []);
       setTasks(taskRes.tasks || []);
+      if (proRes) setProactive(proRes);
       if (res.stats) {
         setStats(res.stats);
         onStatsChange?.(res.stats);
@@ -241,6 +248,43 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
     }
   };
 
+  const handleApplyPrevention = async (actionId: string, predictionId = "") => {
+    setBusyActionId(`${actionId}:${predictionId}`);
+    try {
+      const res = await api.applyPreventiveFix(actionId, predictionId);
+      if (res.report) setProactive(res.report);
+      flash(res.message || (hi ? "रोकथाम सुधार लागू किया गया!" : "Preventive fix applied!"));
+      await refresh();
+    } catch (err: any) {
+      flash(err?.message || "Preventive action failed");
+    } finally {
+      setBusyActionId("");
+    }
+  };
+
+  const handleDismissPrediction = async (predictionId: string) => {
+    setBusyActionId(`dismiss:${predictionId}`);
+    try {
+      const res = await api.dismissPrediction(predictionId);
+      if (res.report) setProactive(res.report);
+      flash(hi ? "सुझाव हटाया गया" : "Advisory dismissed");
+    } catch (err: any) {
+      flash(err?.message || "Dismiss failed");
+    } finally {
+      setBusyActionId("");
+    }
+  };
+
+  const handleResetDismissed = async () => {
+    try {
+      const res = await api.resetDismissedPredictions();
+      if (res.report) setProactive(res.report);
+      flash(hi ? "सभी सुझाव वापस दिखाए गए" : `Restored ${res.reset} dismissed advisories`);
+    } catch (err: any) {
+      flash(err?.message || "Restore failed");
+    }
+  };
+
   const handleClearResolved = async () => {
     try {
       const r = await api.clearIssueLog(true);
@@ -332,6 +376,122 @@ export const IssueLogView: React.FC<IssueLogViewProps> = ({ lang, onStatsChange 
           </div>
         ))}
       </div>
+
+      {/* Proactive Issue Prediction & Preventive Guardrails (LOG-0046) */}
+      {proactive && (
+        <div className="rounded-2xl border border-violet-400/25 bg-slate-950/40 p-3.5 backdrop-blur-md">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-violet-200">
+              {proactive.risk_level === "low" ? (
+                <ShieldCheck className="h-4 w-4 text-emerald-300" />
+              ) : (
+                <ShieldAlert className={`h-4 w-4 ${proactive.risk_level === "high" ? "text-rose-300" : "text-amber-300"}`} />
+              )}
+              <span>{hi ? "प्रोएक्टिव इश्यू प्रेडिक्शन और रोकथाम (LOG-0046)" : "Proactive Issue Prediction & Prevention (LOG-0046)"}</span>
+              <span
+                className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                  proactive.risk_level === "high"
+                    ? "border-rose-400/40 bg-rose-500/20 text-rose-200"
+                    : proactive.risk_level === "moderate"
+                      ? "border-amber-400/40 bg-amber-500/20 text-amber-200"
+                      : "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
+                }`}
+              >
+                {proactive.health_score}/100 · {proactive.risk_level.toUpperCase()}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {proactive.dismissed_count > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetDismissed}
+                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[10.5px] text-slate-300 hover:bg-white/10"
+                >
+                  {hi ? `छिपे सुझाव (${proactive.dismissed_count})` : `Restore Dismissed (${proactive.dismissed_count})`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {proactive.predictions.length === 0 ? (
+            <div className="flex items-center gap-2 py-2 text-[11px] text-emerald-200/90">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span>
+                {hi
+                  ? "कोई संभावित समस्या नहीं मिली — कोटा, बैकग्राउंड टास्क और लॉग स्टोरेज सुरक्षित हैं।"
+                  : "All systems healthy — no imminent quota, PowerShell, UIA, task-stall, or storage risks predicted."}
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {proactive.predictions.map((p) => {
+                const sevCls =
+                  p.severity === "high"
+                    ? "border-rose-400/35 bg-rose-500/15 text-rose-200"
+                    : p.severity === "medium"
+                      ? "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                      : "border-cyan-400/35 bg-cyan-500/15 text-cyan-200";
+                const busyFix = busyActionId === `${p.preventive_action_id}:${p.id}`;
+                return (
+                  <div key={p.id} className="rounded-xl border border-white/10 bg-white/5 p-2.5 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${sevCls}`}>
+                            {p.severity}
+                          </span>
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                            {p.category}
+                          </span>
+                          {p.metric && (
+                            <span className="font-mono text-[10px] text-cyan-200">{p.metric}</span>
+                          )}
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {Math.round(p.confidence * 100)}% conf
+                          </span>
+                        </div>
+                        <div className="font-medium text-white">{p.title}</div>
+                        <div className="text-[11px] leading-relaxed text-slate-300/85">{p.reason}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {p.auto_fix_safe && p.preventive_action_id && (
+                          <button
+                            type="button"
+                            disabled={busyFix}
+                            onClick={() => handleApplyPrevention(p.preventive_action_id, p.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-50"
+                          >
+                            <Wrench className="h-3 w-3" />
+                            {busyFix ? (hi ? "लागू..." : "Fixing...") : p.preventive_label || (hi ? "रोकें" : "Prevent Now")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDismissPrediction(p.id)}
+                          className="rounded-lg border border-white/10 bg-white/5 p-1 text-slate-300 hover:bg-white/15 hover:text-white"
+                          title={hi ? "सुझाव हटाएँ" : "Dismiss advisory"}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {proactive.recent_actions?.length > 0 && (
+            <div className="mt-2.5 border-t border-white/10 pt-2 text-[10.5px] text-slate-300/80">
+              <span className="font-semibold text-slate-200">{hi ? "हालिया रोकथाम:" : "Recent preventive actions:"}</span>{" "}
+              {proactive.recent_actions
+                .slice(0, 2)
+                .map((a) => `${a.message}`)
+                .join(" · ")}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Live Background Tasks Progress Panel (LOG-0041) */}
       <div className="rounded-2xl border border-cyan-400/20 bg-slate-950/35 p-3.5 backdrop-blur-md">

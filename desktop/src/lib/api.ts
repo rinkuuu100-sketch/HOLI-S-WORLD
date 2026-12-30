@@ -211,6 +211,23 @@ export const api = {
     ),
   clearTasks: () => request<{ ok: boolean; removed: number }>("/api/tasks", { method: "DELETE" }),
 
+  getProactivePredictions: (includeDismissed = false) =>
+    request<ProactiveReport>(`/api/proactive/predictions?include_dismissed=${includeDismissed ? "1" : "0"}`),
+  applyPreventiveFix: (action_id: string, prediction_id = "") =>
+    request<{ ok: boolean; action_id: string; message: string; report: ProactiveReport }>("/api/proactive/prevent", {
+      method: "POST",
+      body: JSON.stringify({ action_id, prediction_id }),
+    }),
+  dismissPrediction: (prediction_id: string) =>
+    request<{ ok: boolean; dismissed: string; report: ProactiveReport }>("/api/proactive/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ prediction_id }),
+    }),
+  resetDismissedPredictions: () =>
+    request<{ ok: boolean; reset: number; report: ProactiveReport }>("/api/proactive/reset-dismissed", {
+      method: "POST",
+    }),
+
   getQuota: () => request<GeminiQuota>("/api/quota"),
 
   getConversation: (limit = 40) => request<{ turns: ConversationTurn[] }>(`/api/conversation?limit=${limit}`),
@@ -239,6 +256,32 @@ export const api = {
       error?: string;
     }>("/api/updates/check"),
 };
+
+export interface ProactivePrediction {
+  id: string;
+  severity: "low" | "medium" | "high";
+  category: string;
+  title: string;
+  reason: string;
+  metric: string;
+  confidence: number;
+  preventive_action_id: string;
+  preventive_label: string;
+  auto_fix_safe: boolean;
+}
+
+export interface ProactiveReport {
+  enabled: boolean;
+  checked_at: string;
+  health_score: number;
+  risk_level: "low" | "moderate" | "high";
+  prediction_count: number;
+  predictions: ProactivePrediction[];
+  dismissed_count: number;
+  recent_actions: Array<{ timestamp: string; action_id: string; ok: boolean; message: string; detail?: string }>;
+  toolchain: Record<string, boolean>;
+  windows_build: number;
+}
 
 export interface BackgroundTask {
   id: string;

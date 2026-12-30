@@ -18,7 +18,7 @@ import {
   WifiOff,
   XCircle,
 } from "lucide-react";
-import { api, liveWsUrl, type GeminiQuota } from "../lib/api";
+import { api, liveWsUrl, type GeminiQuota, type ProactiveReport } from "../lib/api";
 import { copy, type Lang } from "../lib/i18n";
 import { HoliHologram, HOLOGRAM_STATES, type HologramState } from "../components/HoliHologram";
 import type { ExecutionBackend, ParsedScreen, RunState } from "../types/holi";
@@ -193,6 +193,7 @@ export function PrismHomeView({
   const [errorMsg, setErrorMsg] = useState("");
   const [diagnosing, setDiagnosing] = useState(false);
   const [quota, setQuota] = useState<GeminiQuota | null>(null);
+  const [healthReport, setHealthReport] = useState<ProactiveReport | null>(null);
   const [retryCountdown, setRetryCountdown] = useState<number>(0);
   const [isOffline, setIsOffline] = useState<boolean>(
     typeof navigator !== "undefined" ? !navigator.onLine : false
@@ -282,13 +283,15 @@ export function PrismHomeView({
       })
       .catch(() => {});
     api.getQuota().then(setQuota).catch(() => {});
+    api.getProactivePredictions(false).then(setHealthReport).catch(() => {});
   };
 
   useEffect(() => {
     loadLiveCfg();
     const quotaTimer = window.setInterval(() => {
       api.getQuota().then(setQuota).catch(() => {});
-    }, 10000);
+      api.getProactivePredictions(false).then(setHealthReport).catch(() => {});
+    }, 12000);
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
@@ -1160,6 +1163,19 @@ export function PrismHomeView({
                 title="Gemini API RPM / RPD usage tracker"
               >
                 {quota.rpm_used}/{quota.rpm_limit} RPM · {quota.rpd_used}/{quota.rpd_limit} RPD
+              </span>
+            )}
+            {healthReport && healthReport.enabled && healthReport.risk_level !== "low" && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                  healthReport.risk_level === "high"
+                    ? "bg-rose-500/25 text-rose-200"
+                    : "bg-amber-500/20 text-amber-200"
+                }`}
+                title={healthReport.predictions.map((p) => `[${p.severity}] ${p.title}`).join(" | ")}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                {healthReport.prediction_count} {lang === "hi" ? "चेतावनी" : "risk"} · {healthReport.health_score}%
               </span>
             )}
             {retryCountdown > 0 && (

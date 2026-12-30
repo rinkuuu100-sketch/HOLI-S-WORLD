@@ -74,7 +74,7 @@ HOLI_LIVE_SYSTEM_INSTRUCTION = (
     "Use `list_issue_log` when asked to review logged issues or upgrades. "
     "You also have instant tools for: open_app (including Camera, Photos, Store, Chrome, Edge, OpenCode), open_url, search_web, new_tab, close_tab, reopen_tab, switch_tab, "
     "copy_current_url, copy_selection, paste_text, type_text (Hindi & English Unicode), press_hotkey, scroll_screen, "
-    "window_control, list_windows, focus_window, file_search, get_clipboard, and run_powershell. "
+    "window_control, list_windows, focus_window, file_search, get_clipboard, run_powershell, predict_potential_issues, and apply_preventive_fix. "
     "Execute tools immediately and give a brief 1-sentence voice confirmation."
 )
 
@@ -85,6 +85,7 @@ def build_live_interaction_payload(
     thinking_level: str = "minimal",
     model: str = DEFAULT_LIVE_MODEL,
     memory_context: str = "",
+    proactive_advisory: str = "",
 ) -> dict[str, Any]:
     """
     Build validated v1beta Live Interactions payload.
@@ -107,6 +108,8 @@ def build_live_interaction_payload(
     sys_inst = HOLI_LIVE_SYSTEM_INSTRUCTION
     if memory_context and memory_context.strip():
         sys_inst = f"{sys_inst}\n\nRecent persistent conversation memory across restarts:\n{memory_context.strip()[:1200]}"
+    if proactive_advisory and proactive_advisory.strip():
+        sys_inst = f"{sys_inst}\n\nProactive health alerts (warn user calmly when relevant and offer preventive fixes):\n{proactive_advisory.strip()[:700]}"
 
     return {
         "model": chosen_model,
@@ -249,6 +252,7 @@ class LiveVoiceBridge:
         wake_word: WakeWordEngine | None = None,
         rate_limiter: Any | None = None,
         conversation_store: Any | None = None,
+        proactive_guard: Any | None = None,
     ) -> None:
         self.pc_executor = pc_executor
         self.vad = vad
@@ -256,6 +260,7 @@ class LiveVoiceBridge:
         self.wake_word = wake_word
         self.rate_limiter = rate_limiter
         self.conversation_store = conversation_store
+        self.proactive_guard = proactive_guard
 
     async def handle_client_ws(
         self,
@@ -313,13 +318,20 @@ class LiveVoiceBridge:
 
         await safe_send_json({"type": "status", "status": "creating_session", "message": "Creating Gemini Live session..."})
 
-        # Step 1: Fast async REST POST /v1beta/interactions (with persistent memory context!)
+        # Step 1: Fast async REST POST /v1beta/interactions (with persistent memory context & proactive advisory!)
         mem_ctx = ""
         if self.conversation_store is not None:
             try:
                 mem_ctx = self.conversation_store.build_context_snippet(max_turns=8, max_chars=1200)
             except Exception:
                 mem_ctx = ""
+
+        proactive_adv = ""
+        if self.proactive_guard is not None:
+            try:
+                proactive_adv = self.proactive_guard.build_prompt_advisory()
+            except Exception:
+                proactive_adv = ""
 
         try:
             payload = build_live_interaction_payload(
@@ -328,6 +340,7 @@ class LiveVoiceBridge:
                 thinking_level=thinking_level,
                 model=chosen_model,
                 memory_context=mem_ctx,
+                proactive_advisory=proactive_adv,
             )
             if self.rate_limiter is not None:
                 q_now = self.rate_limiter.record_request()
@@ -347,6 +360,7 @@ class LiveVoiceBridge:
                         thinking_level="low",
                         model=chosen_model,
                         memory_context=mem_ctx,
+                        proactive_advisory=proactive_adv,
                     )
                     interaction_id, create_ms = await _create_interaction_rest(
                         api_key=api_key,

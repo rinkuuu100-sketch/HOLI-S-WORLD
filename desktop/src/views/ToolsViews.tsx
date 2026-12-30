@@ -389,6 +389,7 @@ export function SettingsView({
   const [voiceMsg, setVoiceMsg] = useState<string>("");
 
   const [allowExternalInstalls, setAllowExternalInstalls] = useState<boolean>(false);
+  const [proactiveGuardEnabled, setProactiveGuardEnabled] = useState<boolean>(true);
   const [geminiRpmLimit, setGeminiRpmLimit] = useState<number>(5);
   const [geminiRpdLimit, setGeminiRpdLimit] = useState<number>(20);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
@@ -478,6 +479,7 @@ export function SettingsView({
     if (typeof settings.custom_wake_word_path === "string") setWakeCustomPath(settings.custom_wake_word_path);
     if (typeof settings.custom_wake_word_phrase === "string") setCustomWakePhrase(settings.custom_wake_word_phrase);
     if (typeof settings.allow_external_installs === "boolean") setAllowExternalInstalls(settings.allow_external_installs);
+    if (typeof settings.proactive_guard_enabled === "boolean") setProactiveGuardEnabled(settings.proactive_guard_enabled);
     if (typeof settings.gemini_rpm_limit === "number") setGeminiRpmLimit(settings.gemini_rpm_limit);
     if (typeof settings.gemini_rpd_limit === "number") setGeminiRpdLimit(settings.gemini_rpd_limit);
     setLocalEnabled(Boolean(p.local_enabled));
@@ -516,6 +518,7 @@ export function SettingsView({
         custom_wake_word_path: wakeCustomPath.trim(),
         custom_wake_word_phrase: customWakePhrase.trim() || "Hey Holi",
         allow_external_installs: allowExternalInstalls,
+        proactive_guard_enabled: proactiveGuardEnabled,
         gemini_rpm_limit: Math.max(1, Math.min(1000, Number(geminiRpmLimit) || 5)),
         gemini_rpd_limit: Math.max(1, Math.min(100000, Number(geminiRpdLimit) || 20)),
         default_backend: defaultBackend,
@@ -1020,6 +1023,19 @@ export function SettingsView({
             type="checkbox"
             checked={allowExternalInstalls}
             onChange={(e) => setAllowExternalInstalls(e.target.checked)}
+          />
+        </label>
+
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-3 py-2">
+          <span className="text-[11px] text-cyan-100">
+            {lang === "hi"
+              ? "प्रोएक्टिव इश्यू प्रेडिक्शन और रोकथाम सुझाव (LOG-0046)"
+              : "Enable proactive issue prediction & preventive guardrails (LOG-0046)"}
+          </span>
+          <input
+            type="checkbox"
+            checked={proactiveGuardEnabled}
+            onChange={(e) => setProactiveGuardEnabled(e.target.checked)}
           />
         </label>
 
