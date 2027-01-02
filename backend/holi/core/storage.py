@@ -98,6 +98,54 @@ class HoliStorage:
                 )
                 """
             )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pinned_notes (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL UNIQUE,
+                    domain TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'web',
+                    snippet TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS run_checkpoints (
+                    run_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    state_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, node_id)
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_instructions (
+                    key TEXT PRIMARY KEY,
+                    content TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS known_speakers (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    relationship TEXT NOT NULL DEFAULT '',
+                    gender_hint TEXT NOT NULL DEFAULT 'auto',
+                    voiceprint_json TEXT NOT NULL DEFAULT '[]',
+                    custom_instructions TEXT NOT NULL DEFAULT '',
+                    is_owner INTEGER NOT NULL DEFAULT 0,
+                    privacy_tier TEXT NOT NULL DEFAULT 'guest',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
             self._conn.commit()
 
     def _seed_defaults(self) -> None:
@@ -339,3 +387,196 @@ class HoliStorage:
                 "SELECT data_json FROM eval_results ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [EvalResult.model_validate_json(r["data_json"]) for r in rows]
+
+    # Pinned Notes (Discovery / Mini-Browser)
+    def list_notes(self, category: str = "") -> list[dict]:
+        with self._lock:
+            if category.strip():
+                rows = self._conn.execute(
+                    "SELECT * FROM pinned_notes WHERE category = ? ORDER BY created_at DESC",
+                    (category.strip(),),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM pinned_notes ORDER BY created_at DESC"
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_note(self, title: str, url: str, domain: str = "", category: str = "web", snippet: str = "") -> dict:
+        from holi.core.models import new_id, utc_now_iso
+
+        nid = new_id("pnote")
+        now = utc_now_iso()
+        clean_url = url.strip()
+        with self._lock:
+            existing = self._conn.execute("SELECT * FROM pinned_notes WHERE url = ?", (clean_url,)).fetchone()
+            if existing:
+                return dict(existing)
+            self._conn.execute(
+                """
+                INSERT INTO pinned_notes (id, title, url, domain, category, snippet, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (nid, title.strip() or clean_url, clean_url, domain.strip(), category.strip() or "web", snippet.strip(), now),
+            )
+            self._conn.commit()
+        return {
+            "id": nid,
+            "title": title.strip() or clean_url,
+            "url": clean_url,
+            "domain": domain.strip(),
+            "category": category.strip() or "web",
+            "snippet": snippet.strip(),
+            "created_at": now,
+        }
+
+    def delete_note(self, note_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM pinned_notes WHERE id = ?", (note_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # Cross-Session Run Checkpoints (Autonomous Interruption Resume)
+    def save_checkpoint(self, run_id: str, node_id: str, state: dict) -> None:
+        from holi.core.models import utc_now_iso
+
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO run_checkpoints (run_id, node_id, state_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(run_id, node_id) DO UPDATE SET
+                    state_json=excluded.state_json,
+                    updated_at=excluded.updated_at
+                """,
+                (run_id, node_id, json.dumps(state, ensure_ascii=False), utc_now_iso()),
+            )
+            self._conn.commit()
+
+    def list_checkpoints(self, run_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM run_checkpoints WHERE run_id = ? ORDER BY updated_at ASC",
+                (run_id,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            item = dict(r)
+            try:
+                item["state"] = json.loads(item.pop("state_json"))
+            except Exception:
+                item["state"] = {}
+            out.append(item)
+        return out
+
+    def list_interrupted_runs(self, limit: int = 30) -> list[RunState]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT data_json FROM runs WHERE status IN ('interrupted', 'running', 'paused') ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [RunState.model_validate_json(r["data_json"]) for r in rows]
+
+    # User Custom Instructions Mirror (synced to Drive, zero secrets)
+    def set_user_instruction(self, key: str, content: str) -> dict:
+        from holi.core.models import utc_now_iso
+
+        now = utc_now_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO user_instructions (key, content, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at
+                """,
+                (key, content, now),
+            )
+            self._conn.commit()
+        return {"key": key, "content": content, "updated_at": now}
+
+    def get_user_instruction(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT content FROM user_instructions WHERE key = ?", (key,)
+            ).fetchone()
+        return str(row["content"]) if row else default
+
+    # Known Speakers (Owner + Optional Family/Friends)
+    def list_known_speakers(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM known_speakers ORDER BY is_owner DESC, created_at ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["voiceprint"] = json.loads(d.pop("voiceprint_json") or "[]")
+            except Exception:
+                d["voiceprint"] = []
+            d["is_owner"] = bool(d.get("is_owner"))
+            out.append(d)
+        return out
+
+    def save_known_speaker(
+        self,
+        name: str,
+        relationship: str = "",
+        gender_hint: str = "auto",
+        voiceprint: list[float] | None = None,
+        custom_instructions: str = "",
+        is_owner: bool = False,
+        privacy_tier: str = "guest",
+        speaker_id: str | None = None,
+    ) -> dict:
+        from holi.core.models import new_id, utc_now_iso
+
+        sid = speaker_id or new_id("spk")
+        now = utc_now_iso()
+        vp_json = json.dumps(voiceprint or [])
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO known_speakers
+                    (id, name, relationship, gender_hint, voiceprint_json, custom_instructions, is_owner, privacy_tier, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    relationship=excluded.relationship,
+                    gender_hint=excluded.gender_hint,
+                    voiceprint_json=excluded.voiceprint_json,
+                    custom_instructions=excluded.custom_instructions,
+                    is_owner=excluded.is_owner,
+                    privacy_tier=excluded.privacy_tier
+                """,
+                (sid, name.strip(), relationship.strip(), gender_hint, vp_json, custom_instructions, int(bool(is_owner)), privacy_tier, now),
+            )
+            self._conn.commit()
+        return {
+            "id": sid,
+            "name": name.strip(),
+            "relationship": relationship.strip(),
+            "gender_hint": gender_hint,
+            "voiceprint": voiceprint or [],
+            "custom_instructions": custom_instructions,
+            "is_owner": bool(is_owner),
+            "privacy_tier": privacy_tier,
+            "created_at": now,
+        }
+
+    def delete_known_speaker(self, speaker_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM known_speakers WHERE id = ?", (speaker_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def backup_to(self, target_path: Path) -> None:
+        """WAL-safe SQLite atomic online backup."""
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            dest = sqlite3.connect(str(target_path))
+            try:
+                self._conn.backup(dest)
+            finally:
+                dest.close()
+

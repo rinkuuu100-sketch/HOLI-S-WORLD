@@ -66,7 +66,7 @@ class HoliConfig(BaseModel):
     custom_wake_word_path: str = ""
     custom_wake_word_phrase: str = "Holly"
 
-    # Personalization, Updates, Installs & Quota (v4.8.0)
+    # Personalization, Updates, Installs & Quota (v4.8.0+)
     ui_theme: str = "aurora"
     allow_external_installs: bool = False
     auto_update_enabled: bool = True
@@ -74,6 +74,98 @@ class HoliConfig(BaseModel):
     gemini_rpd_limit: int = 20
     global_mute_hotkey: str = "CommandOrControl+Shift+M"
     proactive_guard_enabled: bool = True
+
+    # v4.13.0 Companion, Gaze, Camera, Gestures & Audio Triggers
+    keep_overlay_alive_on_close: bool = True
+    auto_start_windows: bool = False
+    fullscreen_auto_hide: bool = True
+    gaze_mode: Literal["off", "cursor", "eye", "auto"] = "auto"
+    auto_gaze_idle_ms: int = 2500
+    preferred_camera_label: str = ""
+    mini_browser_auto_hide_idle: bool = False
+    gesture_enabled: bool = False
+    gesture_confidence: float = 0.75
+    gesture_hold_ms: int = 650
+    gesture_cooldown_ms: int = 2000
+    gesture_mappings: list[dict] = Field(
+        default_factory=lambda: [
+            {"gesture": "open_palm", "action": "toggle_mute", "enabled": True, "label": "Mute / Stop Speaking"},
+            {"gesture": "thumb_up", "action": "approve_safe", "enabled": True, "label": "Approve / Yes"},
+            {"gesture": "thumb_down", "action": "cancel_action", "enabled": True, "label": "Cancel / Dismiss"},
+            {"gesture": "victory", "action": "toggle_mini_browser", "enabled": True, "label": "Toggle Mini-Browser"},
+            {"gesture": "pointing_up", "action": "visual_look", "enabled": True, "label": "Camera Visual Look"},
+            {"gesture": "closed_fist", "action": "emergency_pause", "enabled": True, "label": "Emergency Pause"},
+            {"gesture": "wave_hand", "action": "wake_greet", "enabled": True, "label": "Wake / Greet Holi"},
+            {"gesture": "swipe_left", "action": "prev_tab", "enabled": True, "label": "Previous Tab"},
+            {"gesture": "swipe_right", "action": "next_tab", "enabled": True, "label": "Next Tab"},
+        ]
+    )
+    sound_triggers_enabled: bool = False
+    sound_trigger_sensitivity: float = 0.6
+    sound_trigger_cooldown_ms: int = 1200
+    sound_trigger_double_only: bool = False
+    sound_trigger_mappings: list[dict] = Field(
+        default_factory=lambda: [
+            {"trigger": "single_snap", "action": "toggle_mute", "enabled": True, "label": "Toggle Mute / Stop"},
+            {"trigger": "double_snap", "action": "visual_look", "enabled": True, "label": "Camera Visual Look"},
+            {"trigger": "single_clap", "action": "toggle_mini_browser", "enabled": True, "label": "Toggle Mini-Browser"},
+            {"trigger": "double_clap", "action": "wake_overlay", "enabled": True, "label": "Wake & Listen"},
+            {"trigger": "triple_clap", "action": "emergency_pause", "enabled": False, "label": "Emergency Pause"},
+        ]
+    )
+
+    # v4.13.0 Speaker Identity, Gender, Custom Instructions & Conversation
+    speaker_gender_override: Literal["auto", "male", "female"] = "auto"
+    speaker_policy: Literal["owner_only", "allow_guest_basic"] = "owner_only"
+    owner_name: str = ""
+    owner_instructions: str = ""
+    custom_instructions: str = ""
+    vad_silence_ms: int = 1200
+    offline_voice_mode: Literal["auto", "sapi", "local_models"] = "auto"
+    audio_ducking_enabled: bool = True
+    audio_ducking_level_pct: int = 25
+
+    # v4.13.0 Screenshot, Dictation, Clipboard & Shortcuts
+    screenshot_dir: str = ""
+    screenshot_auto_clipboard: bool = True
+    hide_overlay_during_capture: bool = True
+    dictation_hotkey: str = "CommandOrControl+Alt+Space"
+    dictation_ai_polish: bool = True
+    clipboard_history_enabled: bool = True
+    clipboard_hotkey: str = "CommandOrControl+Shift+V"
+    spotlight_hotkey: str = "Alt+Space"
+    notes_hotkey: str = "CommandOrControl+Shift+N"
+
+    # v4.13.0 Memory, Google Drive Sync & Context Privacy
+    ltm_cloud_share_private: bool = False
+    drive_sync_enabled: bool = True
+    drive_sync_folder: str = ""
+    drive_sync_interval_minutes: int = 15
+    drive_sync_include_never_share: bool = False
+    drive_sync_encrypt: bool = False
+    ctx_share_time: bool = True
+    ctx_share_tasks: bool = True
+    ctx_share_active_window: bool = True
+    ctx_share_projects: bool = True
+    ctx_share_routines: bool = True
+    ctx_share_calendar: bool = True
+    ctx_share_location: bool = False
+    location_manual_label: str = ""
+    sensitive_window_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "incognito", "inprivate", "1password", "bitwarden", "keepass",
+            "netbanking", "password", "otp", "upi", "bank", "wallet",
+        ]
+    )
+
+    # v4.13.0 Power Suite & Diagnostics Toggles (Gaming Mode excluded)
+    mobile_companion_enabled: bool = False
+    error_watcher_enabled: bool = False
+    downloads_watchdog_enabled: bool = False
+    focus_mute_popups: bool = True
+    hydration_reminders_enabled: bool = False
+    eye_care_reminders_enabled: bool = False
+    onboarding_completed: bool = False
 
     default_backend: ExecutionBackend = ExecutionBackend.LOCAL_WINDOWS
     default_router_policy: RouterPolicy = RouterPolicy.HYBRID

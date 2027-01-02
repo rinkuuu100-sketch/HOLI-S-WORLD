@@ -356,3 +356,198 @@ class WakeWordEngine:
             "builtin_models": self.BUILTIN_MODELS,
             "threshold": self.threshold,
         }
+
+
+def _to_samples_list(samples: Any) -> list[float]:
+    if samples is None:
+        return []
+    if hasattr(samples, "tolist"):
+        vals = samples.tolist()
+        return [float(x) for x in vals] if isinstance(vals, list) else []
+    if isinstance(samples, (bytes, bytearray)):
+        import struct
+
+        n = len(samples) // 2
+        if n == 0:
+            return []
+        return [v / 32768.0 for v in struct.unpack(f"<{n}h", samples[: n * 2])]
+    return [float(x) for x in samples]
+
+
+def _estimate_f0_hz(samples: list[float], sample_rate: int = 16000) -> float:
+    """Lightweight autocorrelation pitch estimator (75–320 Hz human voice range)."""
+    if len(samples) < 400:
+        return 0.0
+    frame = samples[: min(len(samples), 2048)]
+    mean = sum(frame) / len(frame)
+    x = [v - mean for v in frame]
+    energy = sum(v * v for v in x)
+    if energy < 1e-4:
+        return 0.0
+    min_lag = max(1, int(sample_rate / 320))
+    max_lag = min(len(x) - 2, int(sample_rate / 75))
+    best_lag = 0
+    best_corr = 0.0
+    for lag in range(min_lag, max_lag):
+        corr = sum(x[i] * x[i + lag] for i in range(len(x) - lag))
+        if corr > best_corr:
+            best_corr = corr
+            best_lag = lag
+    if best_lag <= 0 or best_corr / energy < 0.25:
+        return 0.0
+    return round(sample_rate / best_lag, 1)
+
+
+class SpeakerGenderEstimator:
+    """Probabilistic acoustic pitch-based speaker gender hint (Layer 2; self-ID always wins)."""
+
+    def __init__(self, sample_rate: int = 16000, window_size: int = 5) -> None:
+        self.sample_rate = sample_rate
+        self.window_size = window_size
+        self._history: list[float] = []
+
+    def estimate(self, samples: Any) -> dict[str, Any]:
+        xs = _to_samples_list(samples)
+        f0 = _estimate_f0_hz(xs, self.sample_rate)
+        if f0 <= 0.0:
+            return {"gender": "unknown", "f0_hz": 0.0, "confidence": 0.0, "source": "insufficient_voiced_audio"}
+        self._history.append(f0)
+        self._history = self._history[-self.window_size :]
+        smoothed = sorted(self._history)[len(self._history) // 2]
+        if 75.0 <= smoothed < 155.0:
+            conf = min(0.88, round(0.55 + (155.0 - smoothed) / 220.0, 2))
+            return {"gender": "male", "f0_hz": round(smoothed, 1), "confidence": conf, "source": "autocorr_f0"}
+        if 175.0 < smoothed <= 320.0:
+            conf = min(0.88, round(0.55 + (smoothed - 175.0) / 300.0, 2))
+            return {"gender": "female", "f0_hz": round(smoothed, 1), "confidence": conf, "source": "autocorr_f0"}
+        return {"gender": "unknown", "f0_hz": round(smoothed, 1), "confidence": 0.3, "source": "overlap_band_155_175hz"}
+
+    def reset(self) -> None:
+        self._history.clear()
+
+
+class VoiceProsodyAnalyzer:
+    """Lightweight voice energy / pause / pitch-variance analyzer (probabilistic EI cues)."""
+
+    def __init__(self, sample_rate: int = 16000) -> None:
+        self.sample_rate = sample_rate
+
+    def analyze(self, samples: Any) -> dict[str, Any]:
+        xs = _to_samples_list(samples)
+        if len(xs) < int(self.sample_rate * 0.25):
+            return {"supported": False, "reason": "clip_too_short"}
+        rms = (sum(v * v for v in xs) / len(xs)) ** 0.5
+        if rms < 0.005:
+            return {"supported": False, "reason": "near_silence"}
+        energy_norm = min(1.0, max(0.0, rms / 0.22))
+        hop = max(160, self.sample_rate // 50)
+        silent_frames = 0
+        total_frames = 0
+        for i in range(0, len(xs) - hop, hop):
+            seg = xs[i : i + hop]
+            sr = (sum(v * v for v in seg) / len(seg)) ** 0.5
+            total_frames += 1
+            if sr < 0.015:
+                silent_frames += 1
+        pause_ratio = round(silent_frames / max(1, total_frames), 3)
+        return {
+            "supported": True,
+            "rms": round(rms, 4),
+            "energy_norm": round(energy_norm, 3),
+            "pause_ratio": pause_ratio,
+            "f0_hz": _estimate_f0_hz(xs, self.sample_rate),
+        }
+
+
+class AcousticTriggerDetector:
+    """Local finger-snap & hand-clap transient detector (zero quota, rejects thumps & speech, echo guard)."""
+
+    def __init__(
+        self,
+        sample_rate: int = 16000,
+        sensitivity: float = 0.6,
+        cooldown_ms: int = 1200,
+        double_only: bool = False,
+    ) -> None:
+        self.sample_rate = sample_rate
+        self.sensitivity = max(0.1, min(1.0, sensitivity))
+        self.cooldown_s = max(0.3, cooldown_ms / 1000.0)
+        self.double_only = double_only
+        self.noise_floor = 0.01
+        self._last_trigger_ts = 0.0
+        self._pending_kind = ""
+        self._pending_ts = 0.0
+        self._pending_count = 0
+
+    def classify_impulse(self, samples: Any) -> dict[str, Any]:
+        """Classify a short audio buffer as snap, clap, or rejected noise/thump/speech."""
+        xs = _to_samples_list(samples)
+        if not xs:
+            return {"kind": "none", "confidence": 0.0, "peak_hz": 0.0, "decay_ms": 0.0}
+        rms = (sum(v * v for v in xs) / len(xs)) ** 0.5
+        peak = max(abs(v) for v in xs)
+        thresh = max(0.08, 0.35 - 0.25 * self.sensitivity)
+        if peak < max(thresh, self.noise_floor * 4.0):
+            # Update slow adaptive noise floor
+            self.noise_floor = self.noise_floor * 0.95 + rms * 0.05
+            return {"kind": "none", "confidence": 0.0, "peak_hz": 0.0, "decay_ms": 0.0}
+
+        # Estimate decay duration (samples above 25% of peak)
+        above = [i for i, v in enumerate(xs) if abs(v) >= peak * 0.25]
+        decay_ms = ((above[-1] - above[0]) / self.sample_rate * 1000.0) if len(above) >= 2 else 0.0
+
+        # Reject sustained speech/coughs (> 220 ms envelope)
+        if decay_ms > 220.0:
+            return {"kind": "rejected_speech", "confidence": 0.0, "peak_hz": 0.0, "decay_ms": round(decay_ms, 1)}
+
+        # Spectral proxy using zero-crossing rate (high ZCR = high frequency snap/clap; low ZCR = desk thump!)
+        zcr_crossings = sum(1 for i in range(1, len(xs)) if (xs[i] >= 0) != (xs[i - 1] >= 0))
+        approx_hz = (zcr_crossings * self.sample_rate) / max(1, 2 * len(xs))
+        if approx_hz < 600.0:
+            return {"kind": "rejected_thump", "confidence": 0.0, "peak_hz": round(approx_hz, 1), "decay_ms": round(decay_ms, 1)}
+
+        # Snap: very short sharp impulse (<= 65 ms) and higher frequency (>= 2000 Hz)
+        if decay_ms <= 65.0 and approx_hz >= 2000.0:
+            return {"kind": "snap", "confidence": round(min(0.95, 0.6 + peak * 0.4), 2), "peak_hz": round(approx_hz, 1), "decay_ms": round(decay_ms, 1)}
+        # Clap: broadband mid-high impulse (25–200 ms, 750–4500 Hz)
+        if 750.0 <= approx_hz <= 4500.0 and decay_ms <= 220.0:
+            return {"kind": "clap", "confidence": round(min(0.95, 0.58 + peak * 0.35), 2), "peak_hz": round(approx_hz, 1), "decay_ms": round(decay_ms, 1)}
+        return {"kind": "none", "confidence": 0.0, "peak_hz": round(approx_hz, 1), "decay_ms": round(decay_ms, 1)}
+
+    def process_frame(self, samples: Any, now_s: float, tts_playing: bool = False) -> dict[str, Any] | None:
+        if tts_playing:
+            return None
+        info = self.classify_impulse(samples)
+        kind = info["kind"]
+        if kind in {"snap", "clap"}:
+            if self._pending_kind == kind and 0.16 <= (now_s - self._pending_ts) <= 0.68:
+                self._pending_count += 1
+                self._pending_ts = now_s
+                if self._pending_count >= 3 and kind == "clap":
+                    self._pending_kind = ""
+                    self._pending_count = 0
+                    self._last_trigger_ts = now_s
+                    return {"trigger": "triple_clap", **info}
+            else:
+                self._pending_kind = kind
+                self._pending_ts = now_s
+                self._pending_count = 1
+            return None
+
+        # Flush pending impulse once pairing window closes
+        if self._pending_kind and (now_s - self._pending_ts) > 0.68:
+            if (now_s - self._last_trigger_ts) < self.cooldown_s:
+                self._pending_kind = ""
+                self._pending_count = 0
+                return None
+            emitted_kind = self._pending_kind
+            count = self._pending_count
+            self._pending_kind = ""
+            self._pending_count = 0
+            if count == 1 and self.double_only:
+                return None
+            prefix = "double" if count >= 2 else "single"
+            self._last_trigger_ts = now_s
+            return {"trigger": f"{prefix}_{emitted_kind}", **info}
+        return None
+

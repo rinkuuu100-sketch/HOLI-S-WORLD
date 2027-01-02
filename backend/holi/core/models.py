@@ -61,6 +61,20 @@ class RunStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     STOPPED = "stopped"
+    INTERRUPTED = "interrupted"
+
+
+class ActionLifecycleStatus(str, Enum):
+    """Strict honesty lifecycle for every proposed, attempted, and verified action."""
+
+    PROPOSED = "proposed"
+    ATTEMPTED = "attempted"
+    COMPLETED_UNVERIFIED = "completed_unverified"
+    COMPLETED_VERIFIED = "completed_verified"
+    SIMULATED = "simulated"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    SKIPPED = "skipped"
 
 
 class BoundingBox(BaseModel):
@@ -115,8 +129,17 @@ class PlanNode(BaseModel):
     description: str
     modality: ModalityLayer
     depends_on: list[str] = Field(default_factory=list)
-    status: Literal["pending", "running", "completed", "failed", "skipped"] = "pending"
+    status: Literal["pending", "running", "completed", "failed", "skipped", "interrupted"] = "pending"
+    action_status: ActionLifecycleStatus = ActionLifecycleStatus.PROPOSED
     model_tier: Literal["fast_local", "slow_cloud", "deterministic"] = "fast_local"
+    priority: int = 50
+    agent_role: Literal["planner", "researcher", "coder", "verifier", "browser_worker", "gui_worker"] = "planner"
+    verification_spec: str = "post_state_check"
+    fallback_strategy: str = ""
+    max_retries: int = 1
+    attempt_history: list[dict[str, Any]] = Field(default_factory=list)
+    replan_reason: str = ""
+    evidence: dict[str, Any] = Field(default_factory=dict)
     result_summary: str | None = None
 
 

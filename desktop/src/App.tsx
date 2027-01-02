@@ -7,16 +7,25 @@ import {
   RotateCcw,
   Settings,
 } from "lucide-react";
-import { api, wsUrl } from "./lib/api";
+import { api, apiV413, wsUrl } from "./lib/api";
 import { copy, type Lang } from "./lib/i18n";
 import type { CaptionLang } from "./lib/captionScript";
 import { Badge, riskTone } from "./components/Badge";
 import { getHologramMeta, type HologramState } from "./components/HoliHologram";
+import { AvatarCustomizer } from "./components/AvatarCustomizer";
+import { OrbitCustomizer } from "./components/OrbitCustomizer";
+import { CameraFaceTracker, type GazeMode } from "./components/CameraFaceTracker";
+import { MiniBrowserPanel } from "./components/MiniBrowserPanel";
+import { HoliNotesPanel } from "./components/HoliNotesPanel";
+import { SpotlightModal } from "./components/SpotlightModal";
+import { OrganizedSettingsHub } from "./components/OrganizedSettingsHub";
 import { PrismHomeView } from "./views/PrismHomeView";
 import { DesignPreviewsView } from "./views/DesignPreviewsView";
 import { StudioView } from "./views/StudioView";
 import { GroundingView } from "./views/GroundingView";
 import { WorkflowsView } from "./views/WorkflowsView";
+import { AssistantView } from "./views/AssistantView";
+import { PowerHubView } from "./views/PowerHubView";
 import { BrowserView, CodeView, McpView, MemoryView, SettingsView } from "./views/ToolsViews";
 import { IssueLogView } from "./views/IssueLogView";
 import type {
@@ -35,6 +44,9 @@ import type {
 type TabId =
   | "voice"
   | "studio"
+  | "notes"
+  | "assistant"
+  | "power"
   | "grounding"
   | "workflows"
   | "code"
@@ -112,6 +124,33 @@ export default function App() {
   const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
   const [toast, setToast] = useState<string>("");
   const wsRef = useRef<WebSocket | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [gazeMode, setGazeMode] = useState<GazeMode>("auto");
+  const [activeGazeSource, setActiveGazeSource] = useState<string>("eye");
+  const [speakerGender, setSpeakerGender] = useState<"auto" | "male" | "female">("auto");
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [classicSettings, setClassicSettings] = useState(false);
+  const [miniQuery, setMiniQuery] = useState("");
+  const isMiniBrowserWindow = typeof window !== "undefined" && window.location.hash.includes("mini-browser");
+
+  useEffect(() => {
+    const desk = (window as any).holiDesktop;
+    if (!desk) return;
+    const unGaze = desk.onGazeState?.((st: any) => {
+      if (st?.mode) setGazeMode(st.mode);
+      if (st?.activeSource) setActiveGazeSource(st.activeSource);
+    });
+    const unShort = desk.onShortcutAction?.((p: any) => {
+      if (p?.action === "spotlight") setSpotlightOpen((v) => !v);
+      else if (p?.action === "clipboard") setTab("power");
+      else if (p?.action === "mini_browser_search" && p?.query) setMiniQuery(String(p.query));
+      else if (p?.action === "screenshot") void apiV413.takeScreenshot("fullscreen");
+    });
+    const unAct = desk.onOverlayAction?.((act: string) => {
+      if (act === "toggle-notes") setTab((prev) => (prev === "notes" ? "voice" : "notes"));
+    });
+    return () => { unGaze?.(); unShort?.(); unAct?.(); };
+  }, []);
 
   const isDarkGlass = glass !== "crystal";
   const activeAccentHex = GLASS_VARIATIONS.find((v) => v.id === glass)?.accentHex ?? "#0D9488";
@@ -379,21 +418,34 @@ export default function App() {
   };
 
   const primaryNav: Array<{ id: TabId; label: string }> = [
-    { id: "voice", label: lang === "hi" ? "होलोग्राम" : "Voice" },
+    { id: "voice", label: lang === "hi" ? "वॉइस" : "Voice" },
     { id: "studio", label: lang === "hi" ? "स्टूडियो" : "Studio" },
+    { id: "notes", label: lang === "hi" ? "नोटपैड" : "Notes" },
+    { id: "assistant", label: lang === "hi" ? "असिस्टेंट" : "Assistant" },
+    { id: "power", label: lang === "hi" ? "पावर हब" : "Power Hub" },
+    { id: "memory", label: lang === "hi" ? "मेमोरी" : "Memory" },
+    { id: "settings", label: lang === "hi" ? "सेटिंग्स" : "Settings" },
+  ];
+
+  const secondaryTabs: Array<{ id: TabId; label: string }> = [
     { id: "grounding", label: lang === "hi" ? "विज़न" : "Vision" },
     { id: "workflows", label: lang === "hi" ? "वर्कफ़्लो" : "Flows" },
     { id: "code", label: lang === "hi" ? "कोड" : "Code" },
     { id: "browser", label: lang === "hi" ? "ब्राउज़र" : "Browser" },
     { id: "logs", label: lang === "hi" ? "लॉग" : "Logs" },
-  ];
-
-  const secondaryTabs: Array<{ id: TabId; label: string }> = [
-    { id: "memory", label: lang === "hi" ? "मेमोरी" : "Memory" },
     { id: "mcp", label: "MCP" },
     { id: "previews", label: lang === "hi" ? "थीम गैलरी" : "Design Gallery" },
-    { id: "settings", label: lang === "hi" ? "सेटिंग्स" : "Settings" },
   ];
+
+  if (isMiniBrowserWindow) {
+    return (
+      <MiniBrowserPanel
+        compact
+        initialQuery={miniQuery}
+        onClose={() => (window as any).holiDesktop?.toggleOverlayBrowser?.({ open: false })}
+      />
+    );
+  }
 
   return (
     <div className="relative min-h-screen overflow-x-hidden text-[var(--holi-ink)]">
@@ -419,11 +471,14 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTab("voice")}
-            className="flex shrink-0 items-baseline gap-2 whitespace-nowrap text-left focus-visible:outline-none"
+            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-left focus-visible:outline-none"
           >
-            <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
-            <span className="text-sm opacity-65">होली</span>
-            <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.12.1"}</span>
+            <img src="./holi-logo.png" alt="Holi Logo" className="h-8 w-8 rounded-full object-cover ring-1 ring-white/25" />
+            <span className="flex items-baseline gap-2">
+              <span className="holi-gradient-text text-xl font-bold tracking-tight">Holi</span>
+              <span className="text-sm opacity-65">होली</span>
+              <span className="hidden text-[11px] opacity-45 sm:inline">v{status?.version ?? "4.13.0"}</span>
+            </span>
           </button>
 
           <nav
@@ -571,7 +626,59 @@ export default function App() {
       {/* Main Content — Single Unified Liquid Glass Design */}
       <main className="relative z-10 mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
         {/* Keep PrismHomeView permanently mounted so live voice & overlay stay active across Settings/tabs (Item #14) */}
-        <div className={tab === "voice" ? "" : "hidden"}>
+        <div className={tab === "voice" ? "space-y-3" : "hidden"}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                onClick={() => setStudioOpen((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl border transition ${studioOpen ? "bg-cyan-500/25 border-cyan-400 text-white" : "liquid-glass-subtle hover:opacity-90"}`}
+              >
+                {studioOpen ? "Hide Companion Studio" : "Companion Studio (Avatar · Orbit · Camera)"}
+              </button>
+              <button
+                onClick={() => (window as any).holiDesktop?.toggleOverlayBrowser?.({ open: true })}
+                className="px-3 py-1.5 rounded-xl liquid-glass-subtle hover:opacity-90"
+              >
+                Mini-Browser
+              </button>
+              <button
+                onClick={() => setSpotlightOpen(true)}
+                className="px-3 py-1.5 rounded-xl liquid-glass-subtle hover:opacity-90"
+              >
+                Spotlight (Alt+Space)
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="text-slate-400">Speaker:</span>
+              {(["auto", "male", "female"] as const).map((g) => (
+                <button
+                  key={g}
+                  onClick={async () => {
+                    setSpeakerGender(g);
+                    await apiV413.setSpeakerGender(g).catch(() => {});
+                  }}
+                  className={`px-2 py-1 rounded-lg capitalize border ${speakerGender === g ? "bg-pink-500/25 border-pink-400 text-white" : "bg-white/5 border-white/10 text-slate-300"}`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {studioOpen && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <AvatarCustomizer />
+              <OrbitCustomizer />
+              <CameraFaceTracker
+                gazeMode={gazeMode}
+                activeGazeSource={activeGazeSource}
+                onGazeModeChange={setGazeMode}
+                speakerGender={speakerGender}
+                onVisionAnswer={(ans) => showToast(ans.slice(0, 90))}
+              />
+            </div>
+          )}
+
           <PrismHomeView
             lang={lang}
             captionLang={captionLang}
@@ -719,17 +826,53 @@ export default function App() {
           </div>
         )}
 
+        {tab === "notes" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <HoliNotesPanel />
+          </div>
+        )}
+
+        {tab === "assistant" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <AssistantView />
+          </div>
+        )}
+
+        {tab === "power" && (
+          <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
+            <PowerHubView />
+          </div>
+        )}
+
         {tab === "settings" && (
           <div className={isDarkGlass ? "" : "holi-dark-island rounded-2xl bg-[#0D1117]/90 p-5 backdrop-blur-xl"}>
-            <SettingsView
-              lang={lang}
-              onLangChange={handleLangChange}
-              overlayEnabled={overlayEnabled}
-              onToggleOverlay={handleToggleOverlay}
-              settings={settings}
-              onSave={handleSaveSettings}
-              onTest={(payload) => api.testConnection(payload)}
-            />
+            {classicSettings ? (
+              <div className="space-y-3">
+                <button
+                  onClick={() => setClassicSettings(false)}
+                  className="px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-xs text-cyan-200"
+                >
+                  ← Back to Organized Settings Hub
+                </button>
+                <SettingsView
+                  lang={lang}
+                  onLangChange={handleLangChange}
+                  overlayEnabled={overlayEnabled}
+                  onToggleOverlay={handleToggleOverlay}
+                  settings={settings}
+                  onSave={handleSaveSettings}
+                  onTest={(payload) => api.testConnection(payload)}
+                />
+              </div>
+            ) : (
+              <OrganizedSettingsHub
+                settings={settings}
+                onSave={async (patch) => {
+                  await handleSaveSettings(patch);
+                }}
+                onOpenClassic={() => setClassicSettings(true)}
+              />
+            )}
           </div>
         )}
 
@@ -748,11 +891,22 @@ export default function App() {
         )}
       </main>
 
+      <SpotlightModal
+        open={spotlightOpen}
+        onClose={() => setSpotlightOpen(false)}
+        onSelect={(target) => {
+          if (target.startsWith("tab:")) setTab(target.slice(4) as TabId);
+          else if (target === "action:toggle_mini_browser") (window as any).holiDesktop?.toggleOverlayBrowser?.({ open: true });
+          else if (target === "action:screenshot") void apiV413.takeScreenshot("fullscreen");
+          else if (target === "action:sync_now") void apiV413.syncNow().then((r) => showToast(r.ok ? "Drive backup synced!" : r.error));
+        }}
+      />
+
       {/* Floating Glass Footer */}
       <footer className="relative z-10 mx-auto max-w-[1440px] px-4 pb-5 pt-1 sm:px-6">
         <div className="liquid-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3 text-xs opacity-90">
           <span>
-            Holi v{status?.version ?? "4.12.1"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
+            Holi v{status?.version ?? "4.13.0"} · {GLASS_VARIATIONS.find((v) => v.id === glass)?.[lang === "hi" ? "labelHi" : "labelEn"]} · {defaultBackend === "local_windows" ? "Live Windows PC" : "Sandbox"}
           </span>
           <div className="flex flex-wrap items-center gap-5">
             {secondaryTabs.map((item) => (

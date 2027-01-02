@@ -215,6 +215,43 @@ class HoliAppContext:
             browser=self.browser,
             sandbox=self.sandbox,
         )
+        # v4.13.0 Unified Intelligence, Memory, Notes, Sync, Dictation & Power Suite
+        from holi.core.assistant import PersonalAssistantManager
+        from holi.core.context_awareness import ContextAwarenessBroker
+        from holi.core.conversation_state import ConversationStateTracker
+        from holi.core.drive_sync import DriveSyncManager
+        from holi.core.emotional_intelligence import EmotionalIntelligenceEngine
+        from holi.core.learning_engine import LearningEngine
+        from holi.core.long_term_memory import LongTermMemoryStore
+        from holi.core.notes_store import NotesStore
+        from holi.core.personality import PersonalityManager
+        from holi.core.power_suite import PowerSuiteStore
+        from holi.core.undo_hub import UndoHub
+        from holi.voice.dictation import DictationEngine
+
+        db_path = self.config_store.data_dir / "holi.db"
+        self.undo_hub = UndoHub(db_path)
+        self.undo_hub.register_handler(
+            "settings",
+            lambda before: {"ok": bool(self.config_store.apply_patch(before))} if isinstance(before, dict) else {"ok": False},
+        )
+        self.ltm = LongTermMemoryStore(db_path)
+        self.notes_store = NotesStore(db_path, attachments_dir=self.config_store.data_dir / "note_attachments", undo_hub=self.undo_hub)
+        self.drive_sync = DriveSyncManager(self.config_store.data_dir, self.storage, self.ltm, self.notes_store, self.config_store)
+        self.ltm.register_on_change(self.drive_sync.schedule_debounced_sync)
+        self.notes_store.register_on_change(self.drive_sync.schedule_debounced_sync)
+        self.ei = EmotionalIntelligenceEngine(db_path)
+        self.context_broker = ContextAwarenessBroker(db_path, config_store=self.config_store, storage=self.storage, uia=self.uia)
+        self.conversation_state = ConversationStateTracker()
+        self.personality = PersonalityManager(db_path, config_store=self.config_store, storage=self.storage)
+        self.assistant = PersonalAssistantManager(db_path, context_broker=self.context_broker, notes_store=self.notes_store, undo_hub=self.undo_hub)
+        self.learning = LearningEngine(db_path, undo_hub=self.undo_hub)
+        self.dictation = DictationEngine(db_path)
+        self.power = PowerSuiteStore(
+            db_path, self.config_store.data_dir, config_store=self.config_store,
+            assistant=self.assistant, notes_store=self.notes_store, ltm=self.ltm,
+            drive_sync=self.drive_sync, undo_hub=self.undo_hub,
+        )
 
     def refresh_config_dependents(self) -> None:
         cfg = self.config_store.config
@@ -248,6 +285,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    from holi.api.routes_intelligence import create_intelligence_router
+    from holi.api.routes_notes_and_power import create_notes_and_power_router
+    from holi.api.routes_v413 import create_v413_router
+
+    app.include_router(create_v413_router(ctx))
+    app.include_router(create_intelligence_router(ctx))
+    app.include_router(create_notes_and_power_router(ctx))
 
     @app.get("/api/status")
     async def get_status() -> dict[str, Any]:
