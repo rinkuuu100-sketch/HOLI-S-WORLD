@@ -272,6 +272,35 @@ class HoliAppContext:
             custom_onnx_path=cfg.custom_wake_word_path,
         )
 
+    def close(self) -> None:
+        """Close all SQLite WAL handles and background timers cleanly (prevents WinError 32 on Windows)."""
+        if getattr(self, "drive_sync", None) is not None:
+            t = getattr(self.drive_sync, "_debounce_timer", None)
+            if t is not None:
+                try:
+                    t.cancel()
+                except Exception:
+                    pass
+        for attr in (
+            "power",
+            "dictation",
+            "learning",
+            "assistant",
+            "personality",
+            "context_broker",
+            "ei",
+            "notes_store",
+            "ltm",
+            "undo_hub",
+            "storage",
+        ):
+            obj = getattr(self, attr, None)
+            if obj is not None and hasattr(obj, "close"):
+                try:
+                    obj.close()
+                except Exception:
+                    pass
+
 
 def create_app(data_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Holi (होली) Computer-Use Agent API", version=__version__)

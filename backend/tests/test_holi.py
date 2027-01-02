@@ -170,7 +170,7 @@ def test_api_end_to_end() -> None:
                 assert sblk.status_code == 200
                 assert sblk.json()["blocked"] is True
         finally:
-            app.state.holi.storage.close()
+            app.state.holi.close()
 
 
 def test_gemini_live_payload_schema() -> None:
@@ -237,7 +237,7 @@ def test_settings_key_persistence_and_test_endpoint() -> None:
                 assert tr.status_code == 200
                 assert tr.json()["ok"] is False
         finally:
-            app.state.holi.storage.close()
+            app.state.holi.close()
 
 
 def _synth_voice_pcm16_b64(freq_hz: float = 180.0, duration_s: float = 1.2, sr: int = 16000) -> str:
@@ -426,7 +426,7 @@ def test_v4_api_monitor_grounding_voice_and_decoupled_settings() -> None:
                 assert dg.json()["ok"] is False
                 assert dg.json()["step"] == "api_key"
         finally:
-            app.state.holi.storage.close()
+            app.state.holi.close()
 
 
 def test_extract_gemini_rest_error() -> None:
