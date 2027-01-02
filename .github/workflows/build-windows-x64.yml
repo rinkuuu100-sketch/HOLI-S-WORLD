@@ -2,7 +2,7 @@ name: Build Holi Windows x64 Installer
 
 on:
   push:
-    branches: [main]
+    branches: [main, holi-v4.0.0]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r backend\requirements.txt pyinstaller pytest
-          pytest backend\tests\test_holi.py -v
+          pytest backend\tests\test_holi.py backend\tests\test_v413.py -v
 
       - name: Bundle Python backend (holi-backend.exe x64)
         run: |
@@ -57,31 +57,33 @@ jobs:
       - name: Upload Windows x64 Installers as Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Holi-Windows-x64
+          name: Holi-Windows-x64-v4.13.0
           path: desktop/release/*.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release v4.12.1
+      - name: Publish GitHub Release v4.13.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.12.1
-          name: "Holi (होली) v4.12.1 — Fix Gemini Image Generation Schema (Api-Revision 2026-05-20)"
+          tag_name: v4.13.0
+          name: "Holi (होली) v4.13.0 — Avatar, Orbit, Auto-Gaze, Voice ID, Notes, LTM, Drive Sync, Power Hub & Organized UI"
           body: |
-            ## Holi (होली) v4.12.1 — Windows 10/11 (64-bit / x64)
+            ## Holi (होली) v4.13.0 — Windows 10/11 (64-bit / x64)
 
-            ### Fixed in v4.12.1:
-            - **Fixed Gemini Image Generation `HTTP 400` (`_generate_gemini_image`):**
-              - Updated Interactions API request payload for `Api-Revision: 2026-05-20`: replaced removed legacy `generation_config.image_config` with **`response_format: { "type": "image", "aspect_ratio": ..., "image_size": "1K" }`**.
-              - Added **`gemini-3.1-flash-lite-image`** fallback alongside `gemini-nano-banana-2.1` and `gemini-3.1-flash-image`.
-              - Added nested `steps[].content[]` image block extraction so inline previews render reliably.
-              - Added clear error messaging when Google returns `429` / `RESOURCE_EXHAUSTED` on Free Tier keys (Google's native image models require billing enabled on Google AI Studio).
-            - Includes everything from `v4.12.0` (100% transparent feathered AI Companion overlay, Orbit toggle, simplified Orbit mode, theme/8-color sync, unified persistent voice across tabs, PCM distortion fix, voice move/resize/mic/caption controls, wake word `Holly`, `Hinglish`/`English`/`Hindi` captions, and `LOG-0057`–`LOG-0064`).
+            ### What's New in v4.13.0:
+            - **Brand Logo & Multi-Size Windows Icon:** Integrated the new Holi portrait logo across the Windows `.exe`, NSIS installer, uninstaller, System Tray, favicon, and sticky header.
+            - **Upgraded Floating Overlay & Electron Native Experience:** 3,582-line WebGL companion overlay with jhumka pendulum physics, hair sway, bindi styles, `Auto Gaze` & `Notes` buttons, close-to-background persistence, Windows System Tray, autonomous floating `overlayBrowserWindow`, and backend crash watchdog.
+            - **Smart Auto-Switch Gaze & Auto-Camera (HP Victus Default):** 4-way gaze (`Off | Cursor | Eye | Auto`), zero-permission local camera activation on visual questions, prioritizing `HP Wide Vision HD Camera`.
+            - **Hardened Voice ID, Speaker Gender & Acoustic Triggers:** Wake-word gated by local Voice ID + Owner/Guest policy, 3-layer Hindi/Hinglish/English gender addressing, finger snap & clap triggers (`AcousticTriggerDetector`), and Wispr Flow-style 2-stage dictation.
+            - **Samsung Notes-Style Notepad + Smart Voice Filing:** Unlimited nested folders/sub-folders, 30-day Trash restore, templates, freehand drawing pad, checklists, lock PIN, `.md` export, and verified `manage_note_smart`.
+            - **15-Capability Long-Term Memory + Google Drive Sync:** SQLite WAL + FTS5/BM25, WAL-safe `sqlite3.backup()`, SHA-256 verification, 10 rolling snapshots, and optional AES-256-GCM `.holibak` encrypted backups.
+            - **Emotional Intelligence, Context Privacy, Personality & Autonomous Reasoning:** Probabilistic 10-state empathy, persistent `Custom Instructions`, Personal Assistant hub, declarative Learning Engine, and strict Post-Action Verification Gate (`action_verifier.py`).
+            - **20 Power Hub Tools & Organized UI:** Clean 7-tab top header, searchable 8-category `Settings Hub` with easy ON/OFF toggles, 5-section `Power Hub` (AES-256-GCM Vault, Undo Time-Machine, Holi Doctor, Offline Doc Q&A, EOD Recap, Habits, Expenses CSV, Vocab, Downloads Watchdog, Error Explainer, Clipboard History, Teleprompter, Read-Aloud, LAN Companion, Spotlight `Alt+Space`). *(Gaming Mode excluded per request.)*
 
             ### Downloads (Windows 10/11 x64):
-            - **Holi-4.12.1-x64.exe** — Windows 64-bit Installer (NSIS Setup)
-            - **Holi-Portable-4.12.1-x64.exe** — Portable Standalone
+            - **Holi-4.13.0-x64.exe** — Windows 64-bit Installer (NSIS Setup)
+            - **Holi-Portable-4.13.0-x64.exe** — Portable Standalone
           files: |
-            desktop/release/Holi-4.12.1-x64.exe
-            desktop/release/Holi-Portable-4.12.1-x64.exe
+            desktop/release/Holi-4.13.0-x64.exe
+            desktop/release/Holi-Portable-4.13.0-x64.exe
           draft: false
           prerelease: false

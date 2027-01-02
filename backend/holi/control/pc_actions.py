@@ -1748,11 +1748,11 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     if any(k in low for k in ("auto speaker gender", "reset gender")):
         return ("set_speaker_gender", {"gender": "auto"}, "स्पीकर जेंडर डिटेक्शन अब ऑटो मोड पर है।")
 
-    # v4.13.0 Samsung Notes-Style Notepad Toggle
-    if any(k in low for k in ("close notepad", "hide notepad", "notes hata do", "नोटपैड बंद", "नोट्स बंद")):
-        return ("control_app_ui", {"action": "close", "target": "notepad"}, "मैंने नोटपैड बंद कर दिया है।")
-    if any(k in low for k in ("open notepad", "show notepad", "notes open karo", "नोटपैड खोलो", "मेरा नोटपैड दिखाओ")):
-        return ("control_app_ui", {"action": "open", "target": "notepad"}, "मैंने नोटपैड खोल दिया है।")
+    # v4.13.0 Samsung Notes-Style Notepad Toggle (bare 'open notepad' / 'नोटपैड खोलो' keeps launching Windows Notepad!)
+    if any(k in low for k in ("close holi notepad", "close my notes", "hide notepad", "notes hata do", "होली नोटपैड बंद", "नोटपैड छुपाओ", "नोट्स बंद")):
+        return ("control_app_ui", {"action": "close", "target": "notepad"}, "मैंने होली नोटपैड बंद कर दिया है।")
+    if any(k in low for k in ("open holi notepad", "show holi notepad", "open my notes", "show notepad", "notes open karo", "होली नोटपैड खोलो", "मेरा नोटपैड दिखाओ", "नोट्स खोलो")):
+        return ("control_app_ui", {"action": "open", "target": "notepad"}, "मैंने होली नोटपैड खोल दिया है।")
 
     # v4.13.0 Smart Screenshot
     if any(k in low for k in ("take a screenshot", "take screenshot", "full screen screenshot", "स्क्रीनशॉट लो", "स्क्रीनशॉट ले लो")):
