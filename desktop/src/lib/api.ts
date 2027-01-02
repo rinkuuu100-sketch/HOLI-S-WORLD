@@ -355,3 +355,149 @@ export interface IssueLogStats {
   command_failures_open: number;
   upgrades_open: number;
 }
+
+export const apiV413 = {
+  // Discovery & Mini-Browser
+  discoverySearch: (query: string, mode = "all") =>
+    request<any>("/api/discovery/search", { method: "POST", body: JSON.stringify({ query, mode }) }),
+  discoveryReader: (url: string) => request<any>(`/api/discovery/reader?url=${encodeURIComponent(url)}`),
+  listPinnedNotes: () => request<{ notes: any[] }>("/api/notes"),
+  addPinnedNote: (note: { title: string; url: string; domain?: string; category?: string; snippet?: string }) =>
+    request<any>("/api/notes", { method: "POST", body: JSON.stringify(note) }),
+  deletePinnedNote: (id: string) => request<any>(`/api/notes/${id}`, { method: "DELETE" }),
+
+  // Vision & Sentiment
+  visionIdentify: (payload: { image_b64: string; question: string; lang?: string; speaker_gender?: string }) =>
+    request<any>("/api/vision/identify", { method: "POST", body: JSON.stringify(payload) }),
+  analyzeSentiment: (text: string) =>
+    request<any>("/api/sentiment/analyze", { method: "POST", body: JSON.stringify({ text }) }),
+
+  // Voice Identity, Gender, Custom Instructions & Triggers
+  voiceIdentity: () => request<any>("/api/voice/identity"),
+  setSpeakerGender: (gender: "auto" | "male" | "female") =>
+    request<any>("/api/voice/gender-override", { method: "POST", body: JSON.stringify({ gender }) }),
+  saveOwnerProfile: (body: Record<string, any>) =>
+    request<any>("/api/voice/owner-profile", { method: "POST", body: JSON.stringify(body) }),
+  soundTriggers: () => request<any>("/api/voice/sound-triggers"),
+  saveSoundTriggers: (body: Record<string, any>) =>
+    request<any>("/api/voice/sound-triggers", { method: "POST", body: JSON.stringify(body) }),
+  getCustomInstructions: () => request<{ ok: boolean; content: string; length: number }>("/api/settings/custom-instructions"),
+  saveCustomInstructions: (content: string, mode: "replace" | "append" | "clear" = "replace") =>
+    request<any>("/api/settings/custom-instructions", { method: "POST", body: JSON.stringify({ content, mode }) }),
+  offlineVoiceStatus: () => request<any>("/api/voice/offline-status"),
+
+  // Dictation & Screenshots
+  dictationPolish: (raw_text: string, use_ai = false, active_app = "") =>
+    request<any>("/api/dictation/polish", { method: "POST", body: JSON.stringify({ raw_text, use_ai, active_app }) }),
+  takeScreenshot: (scope = "fullscreen", target_title = "") =>
+    request<any>("/api/capture/screenshot", { method: "POST", body: JSON.stringify({ scope, target_title }) }),
+  listScreenshots: () => request<{ screenshots: any[] }>("/api/capture/screenshots"),
+  uiControlAck: (payload: Record<string, any>) =>
+    request<any>("/api/ui-control/ack", { method: "POST", body: JSON.stringify(payload) }),
+
+  // LTM & Drive Sync
+  ltmList: (q = "", type = "") => request<{ memories: any[] }>(`/api/ltm/memories?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`),
+  ltmAdd: (body: Record<string, any>) => request<any>("/api/ltm/memories", { method: "POST", body: JSON.stringify(body) }),
+  ltmForget: (id: string, forgotten = true) => request<any>(`/api/ltm/memories/${id}/forget`, { method: "POST", body: JSON.stringify({ forgotten }) }),
+  ltmDelete: (id: string) => request<any>(`/api/ltm/memories/${id}`, { method: "DELETE" }),
+  ltmConsolidate: () => request<any>("/api/ltm/consolidate", { method: "POST" }),
+  ltmEntities: () => request<{ entities: any[] }>("/api/ltm/entities"),
+  ltmPatterns: () => request<{ patterns: any[] }>("/api/ltm/patterns"),
+  syncStatus: () => request<any>("/api/ltm/sync/status"),
+  syncNow: (passphrase = "") => request<any>("/api/ltm/sync/now", { method: "POST", body: JSON.stringify({ passphrase }) }),
+  syncConfig: (body: Record<string, any>) => request<any>("/api/ltm/sync/config", { method: "POST", body: JSON.stringify(body) }),
+  syncSnapshots: () => request<{ snapshots: any[] }>("/api/ltm/sync/snapshots"),
+  syncRestore: (snapshot_name: string, mode = "merge", passphrase = "") =>
+    request<any>("/api/ltm/sync/restore", { method: "POST", body: JSON.stringify({ snapshot_name, mode, passphrase }) }),
+
+  // EI, Context & Personality
+  eiState: () => request<any>("/api/ei/state"),
+  eiPatterns: () => request<any>("/api/ei/patterns"),
+  ctxSnapshot: () => request<any>("/api/context/snapshot"),
+  ctxRoutines: () => request<{ routines: any[] }>("/api/context/routines"),
+  ctxCalendar: () => request<{ events: any[] }>("/api/context/calendar"),
+  getPersonality: () => request<any>("/api/personality"),
+  patchPersonality: (body: Record<string, any>) => request<any>("/api/personality", { method: "PATCH", body: JSON.stringify(body) }),
+  personalityProposals: () => request<{ proposals: any[] }>("/api/personality/proposals"),
+  decideProposal: (id: string, decision: "approve" | "reject") =>
+    request<any>(`/api/personality/proposals/${id}/${decision}`, { method: "POST" }),
+
+  // Samsung Notes-Style Notepad
+  npFolders: () => request<{ folders: any[] }>("/api/notepad/folders"),
+  npCreateFolder: (name: string, parent_id?: string | null, color = "#38bdf8") =>
+    request<any>("/api/notepad/folders", { method: "POST", body: JSON.stringify({ name, parent_id, color }) }),
+  npListNotes: (folder_id = "", in_trash = false, q = "") =>
+    request<{ notes: any[] }>(`/api/notepad/notes?folder_id=${encodeURIComponent(folder_id)}&in_trash=${in_trash ? 1 : 0}&q=${encodeURIComponent(q)}`),
+  npCreateNote: (body: Record<string, any>) => request<any>("/api/notepad/notes", { method: "POST", body: JSON.stringify(body) }),
+  npUpdateNote: (id: string, body: Record<string, any>) => request<any>(`/api/notepad/notes/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  npTrashNote: (id: string, permanent = false) => request<any>(`/api/notepad/notes/${id}?permanent=${permanent ? 1 : 0}`, { method: "DELETE" }),
+  npRestoreNote: (id: string) => request<any>(`/api/notepad/notes/${id}/restore`, { method: "POST" }),
+  npExport: (id: string, fmt = "md") => request<any>(`/api/notepad/export/${id}?fmt=${fmt}`),
+
+  // Assistant & Learning
+  dailyPlan: () => request<any>("/api/assistant/daily-plan"),
+  paTasks: () => request<{ tasks: any[] }>("/api/assistant/tasks"),
+  paAddTask: (body: Record<string, any>) => request<any>("/api/assistant/tasks", { method: "POST", body: JSON.stringify(body) }),
+  paUpdateTask: (id: string, body: Record<string, any>) => request<any>(`/api/assistant/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  paReminders: () => request<{ reminders: any[] }>("/api/assistant/reminders"),
+  paAddReminder: (body: Record<string, any>) => request<any>("/api/assistant/reminders", { method: "POST", body: JSON.stringify(body) }),
+  paGoals: () => request<{ goals: any[] }>("/api/assistant/goals"),
+  paAddGoal: (body: Record<string, any>) => request<any>("/api/assistant/goals", { method: "POST", body: JSON.stringify(body) }),
+  paEmailDraft: (thread_text: string, goal = "", tone = "polite") =>
+    request<any>("/api/assistant/email/draft", { method: "POST", body: JSON.stringify({ thread_text, goal, tone }) }),
+  paFilesPlan: (directory: string) => request<any>("/api/assistant/files/plan", { method: "POST", body: JSON.stringify({ directory }) }),
+  paFilesApply: (directory: string) => request<any>("/api/assistant/files/apply", { method: "POST", body: JSON.stringify({ directory }) }),
+  learningSkills: () => request<{ skills: any[] }>("/api/learning/skills"),
+  learningRules: () => request<{ rules: any[] }>("/api/learning/rules"),
+  learningRuleAction: (id: string, action: "approve" | "disable" | "rollback") =>
+    request<any>(`/api/learning/rules/${id}/${action}`, { method: "POST" }),
+
+  // Power Suite (20 New Features), Undo & Doctor
+  clipboard: (q = "") => request<{ items: any[] }>(`/api/power/clipboard?q=${encodeURIComponent(q)}`),
+  vaultList: () => request<{ items: any[] }>("/api/power/vault"),
+  vaultAdd: (label: string, secret_text: string, passphrase: string) =>
+    request<any>("/api/power/vault", { method: "POST", body: JSON.stringify({ label, secret_text, passphrase }) }),
+  vaultUnlock: (id: string, passphrase: string) =>
+    request<any>(`/api/power/vault/${id}/unlock`, { method: "POST", body: JSON.stringify({ passphrase }) }),
+  vaultDelete: (id: string) => request<any>(`/api/power/vault/${id}`, { method: "DELETE" }),
+  spotlight: (q: string) => request<{ results: any[] }>(`/api/power/spotlight?q=${encodeURIComponent(q)}`),
+  mobileCompanion: () => request<any>("/api/power/mobile-companion"),
+  docsList: () => request<{ docs: any[] }>("/api/power/docs"),
+  docAdd: (filename: string, text_content: string) =>
+    request<any>("/api/power/docs", { method: "POST", body: JSON.stringify({ filename, text_content }) }),
+  docQuery: (question: string, doc_id = "") =>
+    request<{ hits: any[] }>("/api/power/docs/query", { method: "POST", body: JSON.stringify({ question, doc_id }) }),
+  profiles: () => request<{ profiles: any[] }>("/api/power/profiles"),
+  saveProfile: (name: string, description: string, apps: any[]) =>
+    request<any>("/api/power/profiles", { method: "POST", body: JSON.stringify({ name, description, apps }) }),
+  macros: () => request<{ macros: any[] }>("/api/power/macros"),
+  saveMacro: (trigger_phrase: string, steps: string[]) =>
+    request<any>("/api/power/macros", { method: "POST", body: JSON.stringify({ trigger_phrase, steps }) }),
+  aliases: () => request<{ aliases: any[] }>("/api/power/aliases"),
+  saveAlias: (alias: string, command: string) =>
+    request<any>("/api/power/aliases", { method: "POST", body: JSON.stringify({ alias, command }) }),
+  downloadsScan: (folder = "") => request<any>(`/api/power/downloads-scan?folder=${encodeURIComponent(folder)}`),
+  systemMonitor: () => request<any>("/api/power/system-monitor"),
+  errorExplain: (log_text: string) =>
+    request<any>("/api/power/error-explain", { method: "POST", body: JSON.stringify({ log_text }) }),
+  eodRecap: () => request<any>("/api/power/eod-recap"),
+  habits: () => request<{ habits: any[] }>("/api/power/habits"),
+  addHabit: (name: string) => request<any>("/api/power/habits", { method: "POST", body: JSON.stringify({ name }) }),
+  checkinHabit: (id: string) => request<any>(`/api/power/habits/${id}/checkin`, { method: "POST" }),
+  expenses: () => request<any>("/api/power/expenses"),
+  addExpense: (body: Record<string, any>) => request<any>("/api/power/expenses", { method: "POST", body: JSON.stringify(body) }),
+  parseReceipt: (text: string) => request<any>("/api/power/expenses/parse", { method: "POST", body: JSON.stringify({ text }) }),
+  vocab: () => request<{ cards: any[] }>("/api/power/vocab"),
+  addVocab: (body: Record<string, any>) => request<any>("/api/power/vocab", { method: "POST", body: JSON.stringify(body) }),
+  bumpVocab: (id: string, delta = 1) => request<any>(`/api/power/vocab/${id}/mastery`, { method: "POST", body: JSON.stringify({ delta }) }),
+  trackers: () => request<{ trackers: any[] }>("/api/power/trackers"),
+  addTracker: (label: string, url: string) => request<any>("/api/power/trackers", { method: "POST", body: JSON.stringify({ label, url }) }),
+  checkTracker: (id: string) => request<any>(`/api/power/trackers/${id}/check`, { method: "POST" }),
+  focusStart: (label: string, duration_min: number) =>
+    request<any>("/api/power/focus/start", { method: "POST", body: JSON.stringify({ label, duration_min }) }),
+  focusActive: () => request<any>("/api/power/focus/active"),
+  undoTimeline: () => request<{ entries: any[] }>("/api/undo/timeline"),
+  undoRollback: (id: string) => request<any>(`/api/undo/${id}/rollback`, { method: "POST" }),
+  doctor: () => request<any>("/api/doctor"),
+};
+

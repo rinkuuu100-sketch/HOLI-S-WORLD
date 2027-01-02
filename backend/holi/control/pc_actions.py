@@ -385,6 +385,163 @@ def capture_jpeg_b64(max_width: int = 1024, quality: int = 62, allow_synthetic: 
 LIVE_PC_TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "type": "function",
+        "name": "control_app_ui",
+        "description": "Control ANY part of Holi's UI, tabs, toolbar, overlay, drawers, themes, gestures, snap/clap triggers, notepad, or mini-browser immediately.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "Action like open, close, toggle, switch_tab, set_theme, set_language, sync_now"},
+                "target": {"type": "string", "description": "Target panel/tab/button (e.g., mini_browser, notepad, studio, settings, memory, power, aurora)"},
+                "value": {"type": "string", "description": "Optional value"},
+            },
+            "required": ["action", "target"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "update_app_setting",
+        "description": "Update any non-secret HoliConfig setting (never accepts API keys/secrets).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string"},
+                "value": {"type": "string"},
+            },
+            "required": ["key", "value"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "customize_companion",
+        "description": "Customize Holi's avatar or orbit appearance (colors, bindi, jhumka, hair sway, glow, scale, expressions).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "enum": ["avatar", "orbit"]},
+                "patch_json": {"type": "string", "description": "JSON object of customization properties"},
+            },
+            "required": ["target", "patch_json"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "control_mini_browser",
+        "description": "Open/close Holi's floating overlay Mini-Browser or search/show a video or article inside it.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["open", "close", "search"]},
+                "query": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "set_gaze_mode",
+        "description": "Switch companion gaze tracking mode (off, cursor, eye, auto).",
+        "parameters": {
+            "type": "object",
+            "properties": {"mode": {"type": "string", "enum": ["off", "cursor", "eye", "auto"]}},
+            "required": ["mode"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "visual_camera_look",
+        "description": "Automatically activate the default camera (HP Wide Vision) and answer a visual question about the user or held object.",
+        "parameters": {
+            "type": "object",
+            "properties": {"question": {"type": "string"}},
+            "required": ["question"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "set_speaker_gender",
+        "description": "Set speaker grammatical addressing override (auto, male, female).",
+        "parameters": {
+            "type": "object",
+            "properties": {"gender": {"type": "string", "enum": ["auto", "male", "female"]}},
+            "required": ["gender"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "manage_note",
+        "description": "Create, append, prepend, insert under section, add checklist, move, or replace a note in Samsung Notes-style nested folders.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "append", "prepend", "insert_under_section", "add_checklist", "move", "replace"]},
+                "content": {"type": "string"},
+                "folder_path": {"type": "string"},
+                "title": {"type": "string"},
+                "section_heading": {"type": "string"},
+            },
+            "required": ["action", "content"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "take_screenshot",
+        "description": "Take a smart Windows screenshot (fullscreen, all_monitors, active_window, window, interface, interactive).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["fullscreen", "all_monitors", "active_window", "window", "interface", "interactive"]},
+                "target_title": {"type": "string"},
+            },
+            "required": ["scope"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "remember_memory",
+        "description": "Save a verified long-term personal/episodic/semantic/preference memory.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "memory_type": {"type": "string", "enum": ["personal", "episodic", "semantic", "preference", "relationship"]},
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "recall_memories",
+        "description": "Search verified long-term memories.",
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "forget_memory",
+        "description": "Mark a memory as forgotten so it is never recalled or re-learned.",
+        "parameters": {
+            "type": "object",
+            "properties": {"query_or_id": {"type": "string"}},
+            "required": ["query_or_id"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "start_dictation",
+        "description": "Start Wispr Flow-style smart voice dictation at the active Windows cursor.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
+        "name": "stop_dictation",
+        "description": "Stop smart voice dictation and finalize text.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "function",
         "name": "open_url",
         "description": "Open a website URL in a new browser tab on the user's Windows PC.",
         "parameters": {
@@ -1557,6 +1714,69 @@ def parse_direct_voice_command(text: str) -> tuple[str | None, dict[str, Any], s
     """
     raw = text.strip()
     low = raw.lower()
+
+    # v4.13.0 Mini-Browser (overlay pop-over) — explicit external requests stay untouched!
+    if any(k in low for k in ("close mini browser", "mini browser band", "मिनी ब्राउज़र बंद", "मिनी ब्राउजर बंद", "overlay browser close")):
+        return ("control_mini_browser", {"action": "close"}, "मैंने मिनी ब्राउज़र बंद कर दिया है।")
+    if any(k in low for k in ("open mini browser", "show mini browser", "mini browser kholo", "मिनी ब्राउज़र खोलो", "मिनी ब्राउजर खोलो")):
+        return ("control_mini_browser", {"action": "open"}, "मैंने मिनी ब्राउज़र खोल दिया है।")
+    if not any(b in low for b in ("chrome", "edge", "firefox", "external browser", "क्रोम", "एज")):
+        m_show = re.search(r"(?:show\s+me\s+(?:a\s+)?video(?:\s+about|\s+of)?|video\s+dikhao|मुझे\s+.+?\s+वीडियो\s+दिखा|ये\s+वाली\s+वीडियो\s+दिखा)\s*(.*)$", raw, flags=re.IGNORECASE)
+        if m_show:
+            q = m_show.group(1).strip() or raw
+            return ("control_mini_browser", {"action": "search", "query": q}, f"मैं मिनी ब्राउज़र में '{q}' दिखा रही हूँ।")
+
+    # v4.13.0 Gaze / Eye Tracking / Auto-Switch
+    if any(k in low for k in ("auto gaze on", "auto switch gaze", "auto tracking on", "ऑटो ट्रैकिंग चालू")):
+        return ("set_gaze_mode", {"mode": "auto"}, "मैंने स्मार्ट ऑटो-स्विच गेज़ चालू कर दिया है।")
+    if any(k in low for k in ("eye tracking off", "आई ट्रैकिंग बंद", "gaze off", "camera tracking off")):
+        return ("set_gaze_mode", {"mode": "off"}, "मैंने आई ट्रैकिंग बंद कर दी है।")
+    if any(k in low for k in ("eye tracking on", "आई ट्रैकिंग चालू", "enable eye tracking")):
+        return ("set_gaze_mode", {"mode": "eye"}, "मैंने आई ट्रैकिंग चालू कर दी है।")
+    if any(k in low for k in ("cursor gaze on", "follow mouse", "follow cursor", "कर्सर फॉलो")):
+        return ("set_gaze_mode", {"mode": "cursor"}, "अब मेरी नज़र आपके माउस कर्सर को फॉलो करेगी।")
+
+    # v4.13.0 Zero-permission Auto-Camera Visual Questions
+    if any(k in low for k in ("main kaisa dikh raha", "main kaisi dikh rahi", "मैं कैसा दिख रहा", "मैं कैसी दिख रही", "how do i look", "mere haath mein kya", "मेरे हाथ में क्या", "what is in my hand", "ye dekhkar batao", "यह देखकर बताओ", "look at this")):
+        return ("visual_camera_look", {"question": raw}, "मैं अभी कैमरा ऑन करके देख रही हूँ।")
+
+    # v4.13.0 Speaker Gender Override
+    if any(k in low for k in ("main ladka hoon", "i am male", "मैं पुरुष हूँ", "मैं लड़का हूँ")):
+        return ("set_speaker_gender", {"gender": "male"}, "ठीक है, अब मैं तुम्हें पुल्लिंग में संबोधित करूँगी।")
+    if any(k in low for k in ("main ladki hoon", "i am female", "मैं महिला हूँ", "मैं लड़की हूँ")):
+        return ("set_speaker_gender", {"gender": "female"}, "ठीक है, अब मैं तुम्हें स्त्रीलिंग में संबोधित करूँगी।")
+    if any(k in low for k in ("auto speaker gender", "reset gender")):
+        return ("set_speaker_gender", {"gender": "auto"}, "स्पीकर जेंडर डिटेक्शन अब ऑटो मोड पर है।")
+
+    # v4.13.0 Samsung Notes-Style Notepad Toggle
+    if any(k in low for k in ("close notepad", "hide notepad", "notes hata do", "नोटपैड बंद", "नोट्स बंद")):
+        return ("control_app_ui", {"action": "close", "target": "notepad"}, "मैंने नोटपैड बंद कर दिया है।")
+    if any(k in low for k in ("open notepad", "show notepad", "notes open karo", "नोटपैड खोलो", "मेरा नोटपैड दिखाओ")):
+        return ("control_app_ui", {"action": "open", "target": "notepad"}, "मैंने नोटपैड खोल दिया है।")
+
+    # v4.13.0 Smart Screenshot
+    if any(k in low for k in ("take a screenshot", "take screenshot", "full screen screenshot", "स्क्रीनशॉट लो", "स्क्रीनशॉट ले लो")):
+        if any(k in low for k in ("all monitor", "सभी मॉनिटर")):
+            return ("take_screenshot", {"scope": "all_monitors"}, "मैं सभी मॉनिटर्स का स्क्रीनशॉट ले रही हूँ।")
+        if any(k in low for k in ("this window", "active window", "is window", "इस विंडो")):
+            return ("take_screenshot", {"scope": "active_window"}, "मैं अभी खुली विंडो का स्क्रीनशॉट ले रही हूँ।")
+        if any(k in low for k in ("snip", "select area", "चुने हुए")):
+            return ("take_screenshot", {"scope": "interactive"}, "मैं स्निपिंग टूल खोल रही हूँ।")
+        return ("take_screenshot", {"scope": "fullscreen"}, "मैं पूरी स्क्रीन का स्क्रीनशॉट ले रही हूँ।")
+
+    # v4.13.0 Wispr Flow Dictation
+    if any(k in low for k in ("start dictation", "टाइपिंग शुरू करो", "डिक्टेशन ऑन करो")):
+        return ("start_dictation", {}, "स्मार्ट डिक्टेशन चालू हो गया है, बोलना शुरू करें।")
+    if any(k in low for k in ("stop dictation", "डिक्टेशन बंद करो", "टाइपिंग बंद करो")):
+        return ("stop_dictation", {}, "मैंने स्मार्ट डिक्टेशन रोक दिया है।")
+
+    # v4.13.0 Memory Remember / Forget
+    m_rem = re.match(r"^(?:remember that|yaad rakhna ki|ये याद रखो कि|याद रखो कि)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m_rem:
+        return ("remember_memory", {"content": m_rem.group(1).strip(), "memory_type": "personal"}, "मैंने इसे आपकी लॉन्ग-टर्म मेमोरी में सेव करने के लिए भेज दिया है।")
+    m_fgt = re.match(r"^(?:forget that|ye bhool jao ki|ये भूल जाओ कि|भूल जाओ कि)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m_fgt:
+        return ("forget_memory", {"query_or_id": m_fgt.group(1).strip()}, "मैं इसे आपकी मेमोरी से भूलने के लिए अपडेट कर रही हूँ।")
 
     # Image generation in Captions (Item #16)
     m_img = re.match(

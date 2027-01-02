@@ -88,6 +88,11 @@ def build_live_interaction_payload(
     model: str = DEFAULT_LIVE_MODEL,
     memory_context: str = "",
     proactive_advisory: str = "",
+    unified_persona_block: str = "",
+    ltm_context: str = "",
+    ei_cue: str = "",
+    context_cue: str = "",
+    conversation_cue: str = "",
 ) -> dict[str, Any]:
     """
     Build validated v1beta Live Interactions payload.
@@ -107,11 +112,22 @@ def build_live_interaction_payload(
     if clean_lang and clean_lang.lower() != "auto":
         speech_entry["language"] = clean_lang
 
-    sys_inst = HOLI_LIVE_SYSTEM_INSTRUCTION
+    sections = [HOLI_LIVE_SYSTEM_INSTRUCTION]
+    if unified_persona_block and unified_persona_block.strip():
+        sections.append(unified_persona_block.strip())
+    if ltm_context and ltm_context.strip():
+        sections.append(ltm_context.strip()[:1600])
+    if ei_cue and ei_cue.strip():
+        sections.append(ei_cue.strip()[:600])
+    if context_cue and context_cue.strip():
+        sections.append(context_cue.strip()[:900])
+    if conversation_cue and conversation_cue.strip():
+        sections.append(conversation_cue.strip()[:600])
     if memory_context and memory_context.strip():
-        sys_inst = f"{sys_inst}\n\nRecent persistent conversation memory across restarts:\n{memory_context.strip()[:1200]}"
+        sections.append(f"Recent persistent conversation memory across restarts:\n{memory_context.strip()[:1200]}")
     if proactive_advisory and proactive_advisory.strip():
-        sys_inst = f"{sys_inst}\n\nProactive health alerts (warn user calmly when relevant and offer preventive fixes):\n{proactive_advisory.strip()[:700]}"
+        sections.append(f"Proactive health alerts (warn user calmly when relevant and offer preventive fixes):\n{proactive_advisory.strip()[:700]}")
+    sys_inst = "\n\n".join(sections)
 
     return {
         "model": chosen_model,
@@ -454,22 +470,29 @@ class LiveVoiceBridge:
                             except Exception:
                                 audio_f = np.zeros(0, dtype=np.float32)
 
-                            # 1. Wake-word gate (if armed and currently asleep)
+                            # 1. Wake-word gate (hold wake pending until Voice ID verifies when speaker verification is enrolled!)
                             if gate_state["wake_armed"] and now > gate_state["awake_until"] and self.wake_word:
                                 pcm_i16 = np.clip(audio_f * 32768.0, -32768, 32767).astype(np.int16)
                                 hit, score, ww_name = self.wake_word.process_pcm16(pcm_i16)
                                 if hit:
-                                    gate_state["awake_until"] = now + 18.0
-                                    await safe_send_json({"type": "wake_detected", "word": ww_name, "score": score})
+                                    if speaker_verify_enabled and self.speaker_verifier and self.speaker_verifier.is_enrolled:
+                                        gate_state["pending_wake"] = (now, ww_name, score)
+                                    else:
+                                        gate_state["awake_until"] = now + 18.0
+                                        await safe_send_json({"type": "wake_detected", "word": ww_name, "score": score})
                                 else:
-                                    forward = False
+                                    if not gate_state.get("pending_wake"):
+                                        forward = False
+                                        self.voice_id_stats = getattr(self, "voice_id_stats", {"blocked_audio_seconds": 0.0, "saved_cloud_turns": 0})
+                                        self.voice_id_stats["blocked_audio_seconds"] = round(self.voice_id_stats["blocked_audio_seconds"] + audio_f.size / 16000.0, 2)
 
-                            # 2. VAD + Owner Speaker Verification gate (if enabled & enrolled)
+                            # 2. VAD + Owner Speaker Verification gate (silence-reset buffer + pre-roll replay)
                             if forward and speaker_verify_enabled and self.speaker_verifier and self.speaker_verifier.is_enrolled:
                                 is_speech = True
                                 if self.vad is not None:
                                     is_speech, _ = self.vad.is_speech(audio_f)
                                 if is_speech:
+                                    gate_state["last_speech_ts"] = now
                                     buf = np.concatenate([gate_state["speaker_buf"], audio_f])
                                     if buf.size > 24000:
                                         buf = buf[-24000:]
@@ -481,13 +504,24 @@ class LiveVoiceBridge:
                                         )
                                         if ok:
                                             gate_state["owner_verified_until"] = now + 2.5
+                                            pw = gate_state.pop("pending_wake", None)
+                                            if pw:
+                                                gate_state["awake_until"] = now + 18.0
+                                                await safe_send_json({"type": "wake_detected", "word": pw[1], "score": pw[2], "voice_verified": True})
                                         elif now > gate_state["owner_verified_until"]:
+                                            gate_state.pop("pending_wake", None)
                                             forward = False
+                                            self.voice_id_stats = getattr(self, "voice_id_stats", {"blocked_audio_seconds": 0.0, "saved_cloud_turns": 0})
+                                            self.voice_id_stats["saved_cloud_turns"] += 1
                                     elif now > gate_state["owner_verified_until"]:
-                                        # Buffer briefly until 300ms collected to decide
                                         forward = False
-                                elif now > gate_state["owner_verified_until"]:
-                                    forward = False
+                                else:
+                                    # Reset speaker buffer after > 600 ms silence so a bystander cannot spoof right after owner!
+                                    if now - gate_state.get("last_speech_ts", now) > 0.6:
+                                        gate_state["speaker_buf"] = np.zeros(0, dtype=np.float32)
+                                        gate_state.pop("pending_wake", None)
+                                    if now > gate_state["owner_verified_until"]:
+                                        forward = False
 
                         if forward:
                             gate_state["last_turn_sent_ts"] = time.monotonic()

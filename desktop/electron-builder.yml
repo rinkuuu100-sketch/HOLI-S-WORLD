@@ -13,6 +13,7 @@ extraResources:
     filter:
       - "**/*"
 win:
+  icon: electron/assets/holi-icon.ico
   forceCodeSigning: false
   target:
     - target: nsis
@@ -29,5 +30,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Holi (होली)
+  installerIcon: electron/assets/holi-icon.ico
+  uninstallerIcon: electron/assets/holi-icon.ico
+  installerHeaderIcon: electron/assets/holi-icon.ico
 portable:
   artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
